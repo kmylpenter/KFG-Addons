@@ -42,7 +42,7 @@ from _speak import (  # noqa: E402
 )
 from czytaj_paths import (  # noqa: E402  — SSOT for paths (audit 2026-06-15)
     FLAG_DIR, SHIZUKU_FLAG, KEYPAUSE_STATE, PLAYING_MARKER, PREHEAT_MARKER, AUDIO_START_STAMP, AUDIO_GAP_STAMP,
-    TERMUX_FLAGS_DIR, WATCHER_LOCK as LOCK_FILE, load_settings, save_settings, PIPER_VOICES,
+    TERMUX_FLAGS_DIR, WATCHER_LOCK as LOCK_FILE, load_settings, save_settings, PIPER_VOICES, available_voices,
 )
 ADB = os.environ.get("CZYTAJ_ADB", "/data/data/com.termux/files/usr/bin/adb")
 
@@ -573,7 +573,7 @@ _HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def _voices() -> "list[str]":
-    return sorted(f[:-5] for f in os.listdir(PIPER_VOICES) if f.endswith(".onnx"))
+    return available_voices()   # piper .onnx files + Wilga's voices when installed (2026-12-05)
 
 
 def _status() -> dict:
@@ -601,7 +601,8 @@ def _restart_synth_daemon() -> None:
             os.kill(int(f.read().strip()), signal.SIGTERM)
     except (OSError, ValueError):
         pass
-    subprocess.run(["pkill", "-f", "piper-daemon -m"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-f", "piper-daemon -m|wilga_daemon\\.py --voice"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     _keep_daemon_warm(force=True)
     _log("VOLKEY", "bridge synth daemon restarted for", load_settings()["voice"])

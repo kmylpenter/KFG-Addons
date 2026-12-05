@@ -398,6 +398,45 @@ k2 = _speak._readback_key("tekst", {**cz.SETTINGS_DEFAULTS, "voice": "pl_PL-dark
 check("settings: read-back cache keyed by voice", k1 != k2, f"{k1[:8]} {k2[:8]}")
 _sh.rmtree(os.path.dirname(_sf), ignore_errors=True)
 
+# 10b. Wilga — second engine picked by the voice name (2026-12-05) ------------------------------------
+check("wilga: voice names", cz.is_wilga("pl_PL-wilga_marta") and not cz.is_wilga("pl_PL-wilga_nobody")
+      and not cz.is_wilga("pl_PL-darkman-medium"))
+_sf = os.path.join(_tf.mkdtemp(prefix="czytaj-selftest-wilga-"), "s.json")
+d = cz.save_settings({"voice": "pl_PL-wilga_nela"}, _sf)
+check("wilga: settings accept a Wilga voice", d["voice"] == "pl_PL-wilga_nela", str(d))
+_sh.rmtree(os.path.dirname(_sf), ignore_errors=True)
+_ow = (cz.WILGA_PYTHON, cz.WILGA_MODEL_DIR)
+cz.WILGA_PYTHON = "/nonexistent/python"
+try:
+    check("wilga: not installed → not offered", not any(cz.is_wilga(v) for v in cz.available_voices()))
+finally:
+    cz.WILGA_PYTHON, cz.WILGA_MODEL_DIR = _ow
+_c = cz.wilga_cmd("pl_PL-wilga_kuba", once="/tmp/x.raw")
+check("wilga: cmd = voice + tempo (1/length_scale) + one-shot path",
+      _c[2:4] == ["--voice", "kuba"] and abs(float(_c[5]) - 1 / float(cz.PIPER_LENGTH_SCALE)) < 1e-3
+      and _c[-2:] == ["--once", "/tmp/x.raw"], str(_c))
+if cz.wilga_installed():
+    check("wilga: installed → all 7 voices offered after piper's",
+          [v for v in cz.available_voices() if cz.is_wilga(v)] == [cz.WILGA_PREFIX + n for n in cz.WILGA_VOICE_NAMES])
+    _wd = _tf.mkdtemp(prefix="czytaj-selftest-wilgad-")
+    _d = subprocess.Popen(cz.wilga_cmd("pl_PL-wilga_marta"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL)
+    try:
+        _ready = _d.stdout.readline().strip()
+        _res = []
+        for _i, _tx in enumerate(("Mamy 5 kotów.", "— —")):   # 2nd: nothing to pronounce → silence, not ERR
+            _p = os.path.join(_wd, f"{_i}.raw")
+            _d.stdin.write(f"{_p}\n{_tx}\n".encode()); _d.stdin.flush()
+            _res.append((_d.stdout.readline().strip(), os.path.getsize(_p) if os.path.exists(_p) else 0))
+        _d.stdin.close()
+        check("wilga: daemon READY, raw float32 per request, symbols-only → OK + silence",
+              _ready == b"READY" and _res[0][0] == b"OK" and _res[0][1] > 24000 * 4 * 0.3
+              and _res[1] == (b"OK", int(24000 * 0.1) * 4) and _d.wait(10) == 0, f"{_ready} {_res}")
+    finally:
+        if _d.poll() is None:
+            _d.kill()
+        _sh.rmtree(_wd, ignore_errors=True)
+
 # 11. /czytaj ON = AUTO-read in that window; OFF = silent until a volume key (Kamil 2026-10-10) ----
 # Supersedes 2026-10-07 "on demand only". The Stop + PreToolUse hooks speak by themselves only where
 # /czytaj is ON (is_active(cwd)); the Stop hook pre-renders for Vol+ regardless of mode.

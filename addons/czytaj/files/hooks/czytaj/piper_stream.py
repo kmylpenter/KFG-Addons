@@ -66,7 +66,7 @@ def _ensure_voice_length_scale() -> None:
     idempotently, once per process; self-heals if the voice is ever re-downloaded.
     Best-effort: any error leaves the config untouched and never blocks synth."""
     global _LENGTH_ENSURED
-    if _LENGTH_ENSURED:
+    if _LENGTH_ENSURED or cz.is_wilga(PIPER_VOICE):   # Wilga gets its tempo as --speed
         return
     _LENGTH_ENSURED = True
     try:
@@ -206,15 +206,19 @@ def synthesize_one_shot(text: str, out_wav: Path) -> bool:
     """Run the bundled `piper` CLI directly. Used only when the server is
     unavailable (fallback path)."""
     env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = f"{PIPER_LIB}:{env.get('LD_LIBRARY_PATH', '')}"
-    env["ESPEAK_DATA_PATH"] = str(PIPER_ESPEAK)
-    env["PIPER_VOICE_PATH"] = str(PIPER_VOICES)
-    env["PIPER_LENGTH_SCALE"] = cz.PIPER_LENGTH_SCALE
     raw_path = out_wav.with_suffix(".raw")
+    if cz.is_wilga(PIPER_VOICE):   # 2026-12-05: Wilga one-shot (its venv, no piper libs in the path)
+        cmd = cz.wilga_cmd(PIPER_VOICE, once=str(raw_path))
+    else:
+        env["LD_LIBRARY_PATH"] = f"{PIPER_LIB}:{env.get('LD_LIBRARY_PATH', '')}"
+        env["ESPEAK_DATA_PATH"] = str(PIPER_ESPEAK)
+        env["PIPER_VOICE_PATH"] = str(PIPER_VOICES)
+        env["PIPER_LENGTH_SCALE"] = cz.PIPER_LENGTH_SCALE
+        cmd = [str(PIPER_BIN), "-m", PIPER_VOICE, "-f", str(raw_path)]
     try:
-        _ensure_voice_length_scale()  # F9: tempo lives in the voice .onnx.json
+        _ensure_voice_length_scale()  # F9: tempo lives in the voice .onnx.json (no-op for Wilga)
         proc = subprocess.run(
-            [str(PIPER_BIN), "-m", PIPER_VOICE, "-f", str(raw_path)],
+            cmd,
             input=text.encode("utf-8"),
             env=env,
             stdout=subprocess.DEVNULL,

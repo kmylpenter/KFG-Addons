@@ -167,7 +167,7 @@ def ensure_running() -> bool:
         RUN_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError:
         return False
-    if not PIPER_DAEMON.exists():
+    if not (cz.wilga_installed() if cz.is_wilga(DEFAULT_VOICE) else PIPER_DAEMON.exists()):
         return False
     lock_fd = os.open(str(LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -201,17 +201,23 @@ def ensure_running() -> bool:
 
 def _spawn_daemon() -> subprocess.Popen | None:
     env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = f"{PIPER_LIB}:{env.get('LD_LIBRARY_PATH', '')}"
-    env["ESPEAK_DATA_PATH"] = str(PIPER_ESPEAK)
-    env["PIPER_VOICE_PATH"] = str(PIPER_VOICES)
-    env["PIPER_LENGTH_SCALE"] = DEFAULT_LENGTH
+    if cz.is_wilga(DEFAULT_VOICE):
+        # Wilga (2026-12-05): same line protocol, its own venv python. No piper LD_LIBRARY_PATH —
+        # piper's bundled libonnxruntime must not shadow the one the venv's onnxruntime ships.
+        cmd = cz.wilga_cmd(DEFAULT_VOICE)
+    else:
+        env["LD_LIBRARY_PATH"] = f"{PIPER_LIB}:{env.get('LD_LIBRARY_PATH', '')}"
+        env["ESPEAK_DATA_PATH"] = str(PIPER_ESPEAK)
+        env["PIPER_VOICE_PATH"] = str(PIPER_VOICES)
+        env["PIPER_LENGTH_SCALE"] = DEFAULT_LENGTH
+        cmd = [str(PIPER_DAEMON), "-m", DEFAULT_VOICE]
     try:
         # F13: route the long-lived daemon's stderr to czytaj.log instead of
         # /dev/null so synth failures are diagnosable. The child keeps its own
         # dup of the fd, so closing our handle after spawn is fine.
         with open(cz.LOG_FILE, "a") as _errlog:
             d = subprocess.Popen(
-                [str(PIPER_DAEMON), "-m", DEFAULT_VOICE],
+                cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=_errlog,

@@ -177,8 +177,24 @@ def save_settings(changes: dict, path: str = "") -> dict:
 # process is short-lived and the warm daemon is restarted by the bridge when they change.
 _SETTINGS = load_settings()
 PIPER_VOICE = os.environ.get("PIPER_VOICE") or _SETTINGS["voice"]
+
+# ── Wilga (2026-12-05): a second engine, chosen by the voice name ──────────────────────────────
+# Voices "pl_PL-wilga_<name>" go to wilga_daemon.py (same line protocol as piper-daemon, 24 kHz)
+# instead of piper. The "pl_PL-" prefix keeps save_settings' check and the keyboard's label
+# ("Wilga Marta") working unchanged. Installed next to the piper voices: <piper-tts>/wilga/
+# {venv, pl/model.onnx + config.json}; listed only when both exist.
+WILGA_PREFIX = "pl_PL-wilga_"
+WILGA_VOICE_NAMES = ("dorota", "marta", "zosia", "nela", "tomasz", "kuba", "jerzy")
+WILGA_SAMPLE_RATE = 24000
+
+
+def is_wilga(voice: str) -> bool:
+    return voice.startswith(WILGA_PREFIX) and voice[len(WILGA_PREFIX):] in WILGA_VOICE_NAMES
+
+
 try:
-    PIPER_SAMPLE_RATE = int(os.environ.get("PIPER_SAMPLE_RATE", "22050"))
+    PIPER_SAMPLE_RATE = int(os.environ.get("PIPER_SAMPLE_RATE")
+                            or (WILGA_SAMPLE_RATE if is_wilga(PIPER_VOICE) else 22050))
 except ValueError:
     PIPER_SAMPLE_RATE = 22050
 PIPER_LENGTH_SCALE = os.environ.get("PIPER_LENGTH_SCALE") or length_scale_for(_SETTINGS["speed"])
@@ -206,6 +222,33 @@ PIPER_DAEMON = os.path.join(PIPER_HOME, "piper1-gpl", "libpiper", "piper-daemon"
 PIPER_LIB = os.path.join(PIPER_HOME, "piper1-gpl", "libpiper", "install", "lib")
 PIPER_ESPEAK = os.path.join(PIPER_HOME, "piper1-gpl", "libpiper", "install", "espeak-ng-data")
 PIPER_VOICES = os.path.join(PIPER_HOME, "voices")
+WILGA_HOME = os.path.join(PIPER_HOME, "wilga")
+WILGA_PYTHON = os.path.join(WILGA_HOME, "venv", "bin", "python")
+WILGA_MODEL_DIR = os.path.join(WILGA_HOME, "pl")
+WILGA_DAEMON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wilga_daemon.py")
+
+
+def wilga_installed() -> bool:
+    return (os.path.isfile(WILGA_PYTHON) and os.path.isfile(WILGA_DAEMON)
+            and os.path.isfile(os.path.join(WILGA_MODEL_DIR, "model.onnx")))
+
+
+def available_voices() -> "list[str]":
+    """Voices the keyboard's Czytanie tab offers: piper .onnx files, then Wilga's when installed."""
+    try:
+        piper = sorted(f[:-5] for f in os.listdir(PIPER_VOICES) if f.endswith(".onnx"))
+    except OSError:
+        piper = []
+    return piper + ([WILGA_PREFIX + n for n in WILGA_VOICE_NAMES] if wilga_installed() else [])
+
+
+def wilga_cmd(voice: str = "", once: str = "") -> "list[str]":
+    """wilga_daemon.py for `voice` at the current tempo (PIPER_LENGTH_SCALE = 1/speed, so an env
+    override reaches Wilga too); `once` = one-shot output path instead of the daemon loop."""
+    v = voice or PIPER_VOICE
+    cmd = [WILGA_PYTHON, WILGA_DAEMON, "--voice", v[len(WILGA_PREFIX):],
+           "--speed", f"{1 / float(PIPER_LENGTH_SCALE):.4f}", "--model-dir", WILGA_MODEL_DIR]
+    return cmd + (["--once", once] if once else [])
 
 
 def resolve_voice_typer_flag() -> str:
