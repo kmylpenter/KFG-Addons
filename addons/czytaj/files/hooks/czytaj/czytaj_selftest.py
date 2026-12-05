@@ -437,6 +437,25 @@ if cz.wilga_installed():
             _d.kill()
         _sh.rmtree(_wd, ignore_errors=True)
 
+# 10c. /sample — a voice preview for the Czytanie tab's ▶ (2026-12-05) --------------------------------
+_osd = vw.SAMPLE_DIR
+vw.SAMPLE_DIR = _tf.mkdtemp(prefix="czytaj-selftest-sample-")
+try:
+    st, body = vw._sample({"voice": "pl_PL-nobody-medium"})
+    check("sample: unknown voice → 404, nothing synthesized", st == 404 and not body and not os.listdir(vw.SAMPLE_DIR))
+    if cz.wilga_installed():
+        import io as _io10, wave as _wave10
+        st, body = vw._sample({"voice": "pl_PL-wilga_nela"})
+        _w = _wave10.open(_io10.BytesIO(body)) if st == 200 else None
+        check("sample: Wilga voice → 200 wav at 24 kHz, a few seconds",
+              _w is not None and _w.getframerate() == 24000 and _w.getnframes() > 24000 * 2, str(st))
+        _t0 = _t.monotonic()
+        st2, body2 = vw._sample({"voice": "pl_PL-wilga_nela"})
+        check("sample: second tap = cached, same bytes", st2 == 200 and body2 == body and _t.monotonic() - _t0 < 0.5)
+finally:
+    _sh.rmtree(vw.SAMPLE_DIR, ignore_errors=True)
+    vw.SAMPLE_DIR = _osd
+
 # 11. /czytaj ON = AUTO-read in that window; OFF = silent until a volume key (Kamil 2026-10-10) ----
 # Supersedes 2026-10-07 "on demand only". The Stop + PreToolUse hooks speak by themselves only where
 # /czytaj is ON (is_active(cwd)); the Stop hook pre-renders for Vol+ regardless of mode.

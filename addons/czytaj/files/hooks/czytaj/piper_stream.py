@@ -808,6 +808,12 @@ def _play_chunked(text: str, scratch: Path) -> int:
 
 
 def main() -> int:
+    # Voice sample for the keyboard's Czytanie tab (2026-12-05): `--synth-to OUT.wav` < text — a
+    # one-shot synth with the voice/tempo from the env (PIPER_VOICE, PIPER_LENGTH_SCALE), no playing.
+    # One-shot on purpose: the warm daemon holds the CHOSEN voice and must not be swapped for a preview.
+    if sys.argv[1:2] == ["--synth-to"] and len(sys.argv) > 2:
+        text = sys.stdin.buffer.read().decode("utf-8", "replace").replace("\n", " ").strip()
+        return 0 if text and synthesize_one_shot(text, Path(sys.argv[2])) else 1
     # Read-back CACHE HIT: a pre-synthesised wav path is handed in via env — skip synth
     # entirely and just play it (instant). stdin is /dev/null in this mode.
     play_wav = os.environ.get("CZYTAJ_PLAY_WAV", "")

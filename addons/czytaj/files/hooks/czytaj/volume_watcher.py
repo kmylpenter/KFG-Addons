@@ -43,6 +43,7 @@ from _speak import (  # noqa: E402
 from czytaj_paths import (  # noqa: E402  — SSOT for paths (audit 2026-06-15)
     FLAG_DIR, SHIZUKU_FLAG, KEYPAUSE_STATE, PLAYING_MARKER, PREHEAT_MARKER, AUDIO_START_STAMP, AUDIO_GAP_STAMP,
     TERMUX_FLAGS_DIR, WATCHER_LOCK as LOCK_FILE, load_settings, save_settings, PIPER_VOICES, available_voices,
+    RUN_DIR, length_scale_for,
 )
 ADB = os.environ.get("CZYTAJ_ADB", "/data/data/com.termux/files/usr/bin/adb")
 
@@ -608,6 +609,47 @@ def _restart_synth_daemon() -> None:
     _log("VOLKEY", "bridge synth daemon restarted for", load_settings()["voice"])
 
 
+# Voice samples for the keyboard's Czytanie tab (2026-12-05): ▶ next to each voice plays this,
+# synthesized with that voice at the current speed. Numbers and a time on purpose — that is where
+# the engines differ (piper's eSpeak vs Wilga's own Polish front end).
+SAMPLE_TEXT = ("Dzień dobry. Spotkanie przeniesiono na 14:30, zostało jeszcze około 45 minut. "
+               "Jedziemy do Krakowa z 5 kotami i 2 psami.")
+SAMPLE_DIR = os.path.join(RUN_DIR, "samples")
+_sample_lock = threading.Lock()   # one synth at a time; a second tap on the same voice gets the cached one
+
+
+def _sample(q: dict) -> "tuple[int, bytes]":
+    """GET /sample?voice=… → (200, wav bytes) | 404 unknown voice | 500 synth failed. One-shot in a
+    child with the voice in its env — the warm daemon keeps the chosen voice. Cached per voice+speed."""
+    voice = q.get("voice", "")
+    if voice not in _voices():
+        return 404, b""
+    speed = float(load_settings()["speed"])
+    key = hashlib.sha1(f"{voice}|{speed:.4f}|{SAMPLE_TEXT}".encode()).hexdigest()[:12]
+    wav = os.path.join(SAMPLE_DIR, f"{voice}-{key}.wav")
+    with _sample_lock:
+        if not os.path.isfile(wav):
+            os.makedirs(SAMPLE_DIR, exist_ok=True)
+            tmp = wav[:-4] + ".tmp.wav"
+            env = {**os.environ, "PIPER_VOICE": voice, "PIPER_LENGTH_SCALE": length_scale_for(speed)}
+            env.pop("PIPER_SAMPLE_RATE", None)   # the child picks the rate of the voice's engine
+            t0 = time.monotonic()
+            try:
+                p = subprocess.run([sys.executable or "python3", os.path.join(_HOOK_DIR, "piper_stream.py"),
+                                    "--synth-to", tmp], input=SAMPLE_TEXT.encode(), env=env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+                ok = p.returncode == 0 and os.path.isfile(tmp)
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            if not ok:
+                _log("VOLKEY", "bridge sample FAIL", voice)
+                return 500, b""
+            os.replace(tmp, wav)
+            _log("VOLKEY", "bridge sample synth", voice, f"{time.monotonic() - t0:.1f}s")
+    with open(wav, "rb") as f:
+        return 200, f.read()
+
+
 def _set(q: dict) -> dict:
     before = load_settings()
     changes = {}
@@ -639,6 +681,8 @@ def _serve_bridge() -> None:
                 if u.path == "/press":
                     st, body = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
                                       paused=q.get("paused") == "1")
+                elif u.path == "/sample":
+                    st, body = _sample(q)
                 elif u.path in ("/status", "/toggle", "/set", "/started"):
                     fn = {"/status": lambda: _status(), "/toggle": _toggle_active_project, "/set": lambda: _set(q),
                           "/started": _started}
