@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _speak import (  # noqa: E402
     _log, read_message_back, readback_cached_wav, is_readback_playing, _run_shell, _stop_previous_readback,
-    active_project_dir,
+    active_project_dir, readback_target, claude_writing,
 )
 from czytaj_paths import (  # noqa: E402  — SSOT for paths (audit 2026-06-15)
     FLAG_DIR, SHIZUKU_FLAG, KEYPAUSE_STATE, PLAYING_MARKER, PREHEAT_MARKER, AUDIO_START_STAMP, AUDIO_GAP_STAMP,
@@ -286,8 +286,8 @@ def _discover_volume_device() -> str:
 
 def _media(cmd: str) -> None:
     try:
-        subprocess.run(["termux-media-player", cmd],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+        subprocess.run(["termux-media-player", cmd],   # each call takes 3-7 s from PRoot (2026-12-06): a
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)   # 4 s cut killed a `stop`
     except (subprocess.SubprocessError, FileNotFoundError, OSError):
         pass
 
@@ -509,7 +509,7 @@ def _newest_readback_n() -> int:
     return _next_readback_n(True)[0]
 
 
-def _press(key: str, fg: str, app_playing: bool, paused: bool = False) -> "tuple[int, bytes]":
+def _press(key: str, fg: str, app_playing: bool, paused: bool = False, stream: bool = False) -> "tuple[int, bytes]":
     """In-app playback bridge (2026-10-06): the Voice Keyboard got a volume key and asks what to
     do. fg = termux | locked | other (as the keyboard sees it); app_playing = its own player is
     on; key = up | down | fwd (double VolumeDown: one message forward). Returns (200, wav) →
@@ -517,6 +517,8 @@ def _press(key: str, fg: str, app_playing: bool, paused: bool = False) -> "tuple
     204 → nothing for the keyboard to play (volume-only, or handled here, e.g. a pause)."""
     if not load_settings()["keys"]:   # no /czytaj gate: on-demand works with reading OFF (2026-10-10)
         return 204, b""
+    if stream:
+        return _press_stream(key, fg, app_playing, paused)
     if fg != "termux" and not (app_playing or _czytaj_audio_playing()):
         return 204, b""   # locked / other app and nothing reading → the press was only for volume
     if key == "down":
@@ -540,6 +542,184 @@ def _press(key: str, fg: str, app_playing: bool, paused: bool = False) -> "tuple
         data = f.read()
     _log("VOLKEY", "bridge read-back", n, "scrub" if scrub else "fresh", "HIT bytes=", len(data))
     return 200, data
+
+
+# ── Keyboard-played reads (2026-12-06) ────────────────────────────────────────────────────────
+# Kamil: "no sound, then two reads at once". Each termux-media-player call takes 3-7 s from PRoot
+# (play 7.4 s measured), `stop` had a 4 s cut and never landed, so a MISS read in Termux played on
+# under the keyboard's next read-back. A keyboard that sends stream=1 now plays EVERY key-press read
+# itself: a MISS is synthesized chunk by chunk (piper_stream --synth-chunks) into a stream dir and
+# the keyboard fetches /chunk?id=&i= (blocks until that chunk exists; 204 past the last, 410 once a
+# newer press or a Vol− replaced the stream). One player, no Termux:API on the key path.
+# Also: Vol+ while Claude is still writing in that window waits for the new message (a message
+# reaches the transcript only when complete, so Vol+ read the previous one); a second Vol+ while
+# waiting reads what is there now.
+KB_STREAM_ROOT = os.path.join(RUN_DIR, "kbstream")
+KB_WAIT_MAX_S = 300.0
+KB_CHUNK_WAIT_S = 90.0
+_kbs = {"id": 0, "dir": "", "proc": None, "waiting": False, "busy": False}
+_kbs_lock = threading.Lock()
+
+
+def _kb_cancel() -> bool:
+    """Drop the current keyboard stream (a newer press, or Vol− while it is still on its way).
+    True if one was still on its way (waiting or synthesizing)."""
+    with _kbs_lock:
+        was = _kbs["waiting"] or _kbs["busy"]
+        _kbs["id"] += 1
+        _kbs["waiting"] = _kbs["busy"] = False
+        proc, _kbs["proc"] = _kbs["proc"], None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    return was
+
+
+def _kb_stream_start(n: int, wait_new: bool) -> int:
+    _kb_cancel()
+    with _kbs_lock:
+        sid = _kbs["id"]
+        d = os.path.join(KB_STREAM_ROOT, str(sid))
+        _kbs.update(dir=d, waiting=wait_new, busy=True)
+    try:   # older stream dirs: only the current one is ever served
+        import shutil
+        for old in os.listdir(KB_STREAM_ROOT):
+            if old != str(sid):
+                shutil.rmtree(os.path.join(KB_STREAM_ROOT, old), ignore_errors=True)
+    except OSError:
+        pass
+    os.makedirs(d, exist_ok=True)
+    threading.Thread(target=_kb_stream_run, args=(sid, d, n, wait_new), daemon=True).start()
+    return sid
+
+
+def _kb_current(sid: int) -> bool:
+    return _kbs["id"] == sid
+
+
+def _kb_stream_run(sid: int, d: str, n: int, wait_new: bool) -> None:
+    try:
+        if wait_new:
+            from _speak import _resolve_active_transcript, _turn_texts
+            path = _resolve_active_transcript()
+            base = len(_turn_texts(path)) if path else 0
+            t0 = time.monotonic()
+            while _kb_current(sid) and time.monotonic() - t0 < KB_WAIT_MAX_S:
+                if len(_turn_texts(path)) > base or not claude_writing(path):
+                    break
+                time.sleep(0.5)
+            if not _kb_current(sid):
+                return
+            with _kbs_lock:
+                _kbs["waiting"] = False
+            _log("VOLKEY", "bridge stream", sid, f"new message after {time.monotonic() - t0:.1f}s")
+        text, save, cached = readback_target(n)
+        if not text:
+            open(os.path.join(d, "failed"), "w").close()
+            return
+        if cached:   # the precache got there meanwhile
+            import shutil
+            shutil.copyfile(cached, os.path.join(d, ".part-000.tmp.wav"))
+            os.replace(os.path.join(d, ".part-000.tmp.wav"), os.path.join(d, "part-000.wav"))
+            with open(os.path.join(d, "total"), "w") as f:
+                f.write("1")
+            _log("VOLKEY", "bridge stream", sid, "n=", n, "HIT")
+            return
+        _log("VOLKEY", "bridge stream", sid, "n=", n, "synth len=", len(text), "first40=", repr(text[:40]))
+        env = dict(os.environ)
+        if save:
+            os.makedirs(os.path.dirname(save), exist_ok=True)
+            env["CZYTAJ_SAVE_WAV"] = save
+        proc = subprocess.Popen([sys.executable or "python3", os.path.join(_HOOK_DIR, "piper_stream.py"),
+                                 "--synth-chunks", d], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        with _kbs_lock:
+            if not _kb_current(sid):
+                proc.terminate()
+                return
+            _kbs["proc"] = proc
+        proc.communicate(input=text.encode("utf-8"))
+        if proc.returncode != 0 and not os.path.exists(os.path.join(d, "failed")):
+            open(os.path.join(d, "failed"), "w").close()
+    except Exception as e:
+        _log("VOLKEY", "bridge stream", sid, "error", repr(e))
+        try:
+            open(os.path.join(d, "failed"), "w").close()
+        except OSError:
+            pass
+    finally:
+        with _kbs_lock:
+            if _kbs["id"] == sid:
+                _kbs["busy"] = _kbs["waiting"] = False
+
+
+def _chunk(q: dict) -> "tuple[int, bytes]":
+    """GET /chunk?id=&i= → 200 wav | 204 past the last chunk | 410 stream replaced | 500 synth
+    failed | 504 not ready in time. Blocks until chunk i exists (the keyboard prefetches i+1 while
+    i plays)."""
+    try:
+        sid, i = int(q.get("id", "")), int(q.get("i", ""))
+    except ValueError:
+        return 404, b""
+    deadline = time.monotonic() + KB_CHUNK_WAIT_S
+    while time.monotonic() < deadline:
+        if not _kb_current(sid):
+            return 410, b""
+        d = _kbs["dir"]
+        part = os.path.join(d, f"part-{i:03d}.wav")
+        if os.path.isfile(part):
+            with open(part, "rb") as f:
+                return 200, f.read()
+        try:
+            with open(os.path.join(d, "total")) as f:
+                if i >= int(f.read().strip() or "0"):
+                    return 204, b""
+        except (OSError, ValueError):
+            pass
+        if os.path.exists(os.path.join(d, "failed")):
+            return 500, b""
+        time.sleep(0.1)
+    return 504, b""
+
+
+def _press_stream(key: str, fg: str, app_playing: bool, paused: bool) -> "tuple[int, bytes]":
+    """/press from a keyboard that plays every read itself (stream=1). Termux never plays."""
+    on_way = _kbs["waiting"] or _kbs["busy"]
+    if fg != "termux" and not (app_playing or on_way):
+        return 204, b""   # locked / other app and nothing reading → the press was only for volume
+    if key == "down":
+        if _kb_cancel():
+            _log("VOLKEY", "bridge stream cancelled (Vol−)")
+        return 204, b""
+    if _czytaj_audio_playing():   # an auto-read playing in Termux: the keyboard's read replaces it
+        _stop_termux_audio()
+    writing_now = False
+    if key == "fwd":
+        n = _prev_readback_n()
+    elif paused:
+        n = _newest_readback_n()
+    elif _kbs["waiting"]:   # 2nd Vol+ while waiting for the message being written: read what is there
+        _next_readback_n(False)
+        n = 1
+    else:
+        n, scrub = _next_readback_n(app_playing or on_way)
+        writing_now = not scrub and claude_writing()
+    if writing_now:
+        sid = _kb_stream_start(1, wait_new=True)
+        _log("VOLKEY", "bridge read-back: Claude still writing → stream", sid, "waits for the new message")
+        return 202, json.dumps({"stream": sid, "waiting": True}).encode()
+    _kb_cancel()
+    wav = readback_cached_wav(n)
+    if wav:
+        with open(wav, "rb") as f:
+            data = f.read()
+        _log("VOLKEY", "bridge read-back", n, "HIT bytes=", len(data), "(stream keyboard)")
+        return 200, data
+    sid = _kb_stream_start(n, wait_new=False)
+    _log("VOLKEY", "bridge read-back", n, "MISS → stream", sid)
+    return 202, json.dumps({"stream": sid}).encode()
 
 
 # The keyboard shows a glowing dot from a Vol+ press until the sound starts (Kamil 2026-11-24: with a
@@ -685,7 +865,11 @@ def _serve_bridge() -> None:
             try:
                 if u.path == "/press":
                     st, body = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
-                                      paused=q.get("paused") == "1")
+                                      paused=q.get("paused") == "1", stream=q.get("stream") == "1")
+                    if st == 202 and body:
+                        ctype = "application/json"
+                elif u.path == "/chunk":
+                    st, body = _chunk(q)
                 elif u.path == "/sample":
                     st, body = _sample(q)
                 elif u.path in ("/status", "/toggle", "/set", "/started"):

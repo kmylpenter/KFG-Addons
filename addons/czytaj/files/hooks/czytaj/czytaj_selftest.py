@@ -1144,6 +1144,111 @@ finally:
 check("playback: an unanswered `info` poll is retried; only 'no track' ends the play",
       len(_info21) == 4, f"info polls={len(_info21)}")
 
+
+# 22. Keyboard-played reads + waiting for the message being written (Kamil 2026-12-06) ----------
+# "No sound, then two reads at once": Termux:API calls take 3-7 s and a `stop` was cut at 4 s. A
+# stream=1 keyboard plays every key-press read itself, chunk by chunk from /chunk. And Vol+ while
+# Claude still writes waits for that new message instead of reading the previous one.
+import _speak as _sp22
+_d22 = _tf.mkdtemp(prefix="czytaj-selftest-22-")
+def _tr22(name, entries, age=0.0):
+    p = os.path.join(_d22, name + ".jsonl")
+    with open(p, "w") as f:
+        for e in entries:
+            f.write(json.dumps(e) + "\n")
+    if age:
+        os.utime(p, (_t.time() - age, _t.time() - age))
+    return p
+_A22 = lambda sr, kinds=("text",): {"type": "assistant", "message": {"stop_reason": sr,
+        "content": [{"type": k, "text": "x"} if k == "text" else {"type": k} for k in kinds]}}
+_U22 = lambda content: {"type": "user", "message": {"content": content}}
+_w22 = {
+    "done": _sp22.claude_writing(_tr22("done", [_U22("hi"), _A22("end_turn")])),
+    "prompt": _sp22.claude_writing(_tr22("prompt", [_A22("end_turn"), _U22("next question")])),
+    "tool": _sp22.claude_writing(_tr22("tool", [_U22("q"), _A22("tool_use", ("text", "tool_use"))])),
+    "result": _sp22.claude_writing(_tr22("result", [_A22("tool_use"), _U22([{"type": "tool_result"}])])),
+    "interrupt": _sp22.claude_writing(_tr22("intr", [_A22("tool_use"), _U22([{"type": "text", "text": "[Request interrupted by user]"}])])),
+    "stale": _sp22.claude_writing(_tr22("stale", [_U22("q")], age=3600)),
+    "meta-skip": _sp22.claude_writing(_tr22("meta", [_A22("end_turn"), {"type": "user", "isMeta": True, "message": {"content": "caveat"}}])),
+}
+check("writing: a prompt / tool step without an answer yet = Claude writing; an answer, interrupt or old transcript = not",
+      _w22 == {"done": False, "prompt": True, "tool": True, "result": True, "interrupt": False, "stale": False,
+               "meta-skip": False}, str(_w22))
+
+# synth_chunks_to_dir: parts appear in order, `total` first, whole message saved to the cache
+_sd22 = Path(_d22) / "stream"; _sd22.mkdir()
+_save22 = os.path.join(_d22, "cache.wav")
+def _fake_synth22(text, out, bg=False):
+    with _wave.open(str(out), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\x01\x00" * 2400)
+    return True
+_o22 = (piper_stream.synthesize_warm, os.environ.get("CZYTAJ_SAVE_WAV"))
+piper_stream.synthesize_warm = _fake_synth22
+os.environ["CZYTAJ_SAVE_WAV"] = _save22
+try:
+    _rc22 = piper_stream.synth_chunks_to_dir("Zdanie pierwsze. " * 40 + "Koniec.", _sd22)
+finally:
+    piper_stream.synthesize_warm = _o22[0]
+    if _o22[1] is None:
+        os.environ.pop("CZYTAJ_SAVE_WAV", None)
+    else:
+        os.environ["CZYTAJ_SAVE_WAV"] = _o22[1]
+_parts22 = sorted(x.name for x in _sd22.glob("part-*.wav"))
+_tot22 = int((_sd22 / "total").read_text())
+check("keyboard stream: every chunk lands as part-NNN.wav and the whole read goes to the cache",
+      _rc22 == 0 and _tot22 >= 2 and len(_parts22) == _tot22 and os.path.getsize(_save22) > 44,
+      f"rc={_rc22} total={_tot22} parts={_parts22}")
+
+# /chunk: serves a ready chunk, 204 past the last, 410 once replaced, 500 on a failed synth
+_ok22 = dict(vw._kbs)
+try:
+    vw._kbs.update(id=7, dir=str(_sd22), proc=None, waiting=False, busy=False)
+    _c0 = vw._chunk({"id": "7", "i": "0"})[0]
+    _cend = vw._chunk({"id": "7", "i": str(_tot22)})[0]
+    _cold = vw._chunk({"id": "6", "i": "0"})[0]
+    (_sd22 / "failed").touch(); (_sd22 / "total").unlink()
+    _cfail = vw._chunk({"id": "7", "i": str(_tot22 + 3)})[0]
+finally:
+    vw._kbs.clear(); vw._kbs.update(_ok22)
+check("/chunk: 200 a ready chunk, 204 past the last, 410 a replaced stream, 500 a failed synth",
+      (_c0, _cend, _cold, _cfail) == (200, 204, 410, 500), str((_c0, _cend, _cold, _cfail)))
+
+# /press stream=1: MISS → 202 {stream}; Claude writing → 202 waiting; 2nd Vol+ while waiting →
+# the newest now (no wait); Vol− cancels a stream on its way; Termux never plays.
+_calls22 = []
+_o22p = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+         dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.read_message_back)
+vw.readback_cached_wav = lambda n: ""
+vw._czytaj_audio_playing = lambda: False
+vw.read_message_back = lambda n: _calls22.append(("TERMUX", n))
+def _start22(n, wait_new):
+    _calls22.append((n, wait_new))
+    vw._kbs.update(waiting=wait_new, busy=True)
+    return 42
+vw._kb_stream_start = _start22
+try:
+    vw._kbs.update(waiting=False, busy=False); vw._last_read_ts = 0.0
+    vw.claude_writing = lambda path="": False
+    _r1 = vw._press("up", "termux", False, stream=True)
+    vw._kbs.update(waiting=False, busy=False); vw._last_read_ts = 0.0
+    vw.claude_writing = lambda path="": True
+    _r2 = vw._press("up", "termux", False, stream=True)
+    _r3 = vw._press("up", "termux", False, stream=True)          # still waiting → read now
+    vw._kbs.update(waiting=False, busy=True)
+    _r4 = vw._press("down", "termux", False, stream=True)
+    _cancelled = not vw._kbs["busy"]
+finally:
+    (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+     _k22, vw._readback_n, vw._last_read_ts, vw.read_message_back) = _o22p
+    vw._kbs.clear(); vw._kbs.update(_k22)
+    _sh.rmtree(_d22, ignore_errors=True)
+check("/press stream=1: MISS → keyboard stream; Claude writing → waits; 2nd Vol+ → now; Vol− cancels; Termux never plays",
+      _r1[0] == 202 and json.loads(_r1[1]) == {"stream": 42}
+      and _r2[0] == 202 and json.loads(_r2[1]) == {"stream": 42, "waiting": True}
+      and _r3[0] == 202 and _calls22 == [(1, False), (1, True), (1, False)]
+      and _r4[0] == 204 and _cancelled,
+      f"{_r1} {_r2} {_r3} {_r4} calls={_calls22} cancelled={_cancelled}")
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")

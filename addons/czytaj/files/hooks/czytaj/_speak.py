@@ -1804,6 +1804,58 @@ def readback_cached_wav(n: int = 1) -> str:
     return _readback_cache_get(os.path.basename(path), turns[-n])
 
 
+def readback_target(n: int = 1) -> "tuple[str, str, str]":
+    """(speakable text, read-back cache path, cached wav or '') of the n-th message back in the
+    active session — the keyboard-played read (2026-12-06). ('', '', '') when there is none."""
+    path = _resolve_active_transcript()
+    turns = _turn_texts(path) if path else []
+    if not turns:
+        return "", "", ""
+    raw = turns[-max(1, min(int(n), len(turns)))]
+    session = os.path.basename(path)
+    speakable = _truncate_to_sentence(strip_markdown(raw), SPEAK_MAX_CHARS)
+    if not any(ch.isalnum() for ch in speakable):
+        return "", "", ""
+    return speakable, _readback_cache_path(session, raw), _readback_cache_get(session, raw)
+
+
+WRITING_STALE_S = 600.0   # a transcript untouched this long is not "being written" (crash, Esc)
+
+
+def claude_writing(path: str = "", now: "float | None" = None) -> bool:
+    """True iff Claude is still working in this window: the newest prompt / tool step has no
+    final answer yet (Kamil 2026-12-06 — Vol+ while the reply was still streaming read the
+    previous one: a message reaches the transcript only once it is complete). Judged from the
+    transcript tail: a user prompt or tool result, or an assistant entry that did not end the
+    turn, is last. An interrupt or an old transcript is not writing."""
+    path = path or _resolve_active_transcript()
+    try:
+        if (now or time.time()) - os.path.getmtime(path) > WRITING_STALE_S:
+            return False
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 262144))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except (OSError, TypeError):
+        return False
+    for line in reversed(tail):
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        kind = m.get("type")
+        if kind == "assistant":
+            return m.get("message", {}).get("stop_reason") not in ("end_turn", "max_tokens", "stop_sequence")
+        if kind == "user":
+            if m.get("isMeta"):
+                continue
+            c = m.get("message", {}).get("content")
+            texts = [c] if isinstance(c, str) else [x.get("text", "") for x in (c or [])
+                                                     if isinstance(x, dict) and x.get("type") == "text"]
+            return not any(t.lstrip().startswith("[Request interrupted") for t in texts)
+    return False
+
+
 def active_project_dir() -> str:
     """Project dir of the session on top (the read-back target): the transcript's last "cwd"."""
     path = _resolve_active_transcript()

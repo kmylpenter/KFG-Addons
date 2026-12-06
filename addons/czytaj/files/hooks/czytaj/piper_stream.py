@@ -807,7 +807,42 @@ def _play_chunked(text: str, scratch: Path) -> int:
                 pass
 
 
+def synth_chunks_to_dir(text: str, d: Path) -> int:
+    """Keyboard-played read (2026-12-06): every termux-media-player call takes 3-7 s from PRoot
+    and its `stop` raced the keyboard's own player (two reads at once). Now a key-press read is
+    synthesized here chunk by chunk into [d] (part-000.wav, part-001.wav, …; `total` first,
+    `failed` on error) and the keyboard fetches and plays them itself. Once all exist they are
+    joined into the read-back cache (CZYTAJ_SAVE_WAV) like a Termux-played read."""
+    chunks = split_for_speech(text)
+    (d / "total").write_text(str(len(chunks)))
+    _log("KB-CHUNKS n=", len(chunks), "len=", len(text))
+    t0 = time.monotonic()
+    parts: list[Path] = []
+    for i, chunk in enumerate(chunks):
+        tmp = d / f".part-{i:03d}.tmp.wav"
+        if not synthesize_warm(chunk, tmp):
+            _log("KB-CHUNK-SYNTH-FAIL", i)
+            (d / "failed").touch()
+            return 1
+        part = d / f"part-{i:03d}.wav"
+        os.replace(tmp, part)
+        parts.append(part)
+        if i == 0:
+            _log(f"SYNTH-DONE +{time.monotonic() - t0:.2f}s (first chunk, keyboard plays)")
+    whole = d / ".whole.wav"
+    if _join_wavs(parts, whole):
+        _save_readback(whole)
+        try:
+            whole.unlink()
+        except OSError:
+            pass
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--synth-chunks"] and len(sys.argv) > 2:
+        text = sys.stdin.buffer.read().decode("utf-8", "replace").replace("\n", " ").strip()
+        return synth_chunks_to_dir(text, Path(sys.argv[2])) if text else 1
     # Voice sample for the keyboard's Czytanie tab (2026-12-05): `--synth-to OUT.wav` < text — a
     # one-shot synth with the voice/tempo from the env (PIPER_VOICE, PIPER_LENGTH_SCALE), no playing.
     # One-shot on purpose: the warm daemon holds the CHOSEN voice and must not be swapped for a preview.
