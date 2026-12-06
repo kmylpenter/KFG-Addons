@@ -1015,10 +1015,29 @@ finally:
     vw._miss.clear(); vw._miss.update(_m19)
     _sh.rmtree(_d19, ignore_errors=True)
 check("press dot: waiting while synthesizing (an older read's start doesn't count)",
-      _w19 == {"started": False, "alive": True, "gap": False}, str(_w19))
+      _w19 == {"started": False, "alive": True, "gap": False, "paused": vw._paused}, str(_w19))
 check("press dot: started once the sound of this press starts", _s19["started"] is True, str(_s19))
 check("press dot: a read that died on its way ends the wait",
-      _f19 == {"started": False, "alive": False, "gap": False}, str(_f19))
+      _f19 == {"started": False, "alive": False, "gap": False, "paused": vw._paused}, str(_f19))
+
+# 19b. A cache HIT the keyboard plays itself stops Termux's read first (live 2026-12-06: two reads at
+# once). The kill of our read-back child came BEFORE the "is Termux playing?" check, which then said
+# no (the child was gone, the heartbeat older than its window) → the Termux player kept talking.
+_o19b = (vw._stop_previous_readback, vw._czytaj_audio_playing, vw._media)
+_st19b = {"alive": True}; _calls19b = []
+vw._czytaj_audio_playing = lambda: _st19b["alive"]
+vw._stop_previous_readback = lambda stop_player=True: _st19b.update(alive=False)
+vw._media = lambda cmd: _calls19b.append(cmd)
+try:
+    vw._stop_termux_audio()
+    for _i in range(50):
+        if _calls19b:
+            break
+        _t.sleep(0.02)
+finally:
+    vw._stop_previous_readback, vw._czytaj_audio_playing, vw._media = _o19b
+check("cache HIT for the keyboard: the Termux read playing now is stopped", _calls19b == ["stop"], str(_calls19b))
+
 
 # 20. Dot in the silence between chunks (Kamil 2026-11-25) -------------------------------------
 # A long read plays in chunks with 2-3 s of silence between them (and longer if the next chunk is
@@ -1070,6 +1089,15 @@ finally:
     _sh.rmtree(_d20, ignore_errors=True)
 check("chunk gap: /started says gap in the silence, not once the next chunk sounds",
       _g20.get("gap") is True and _p20.get("gap") is False and _p20.get("started") is True, f"{_g20} {_p20}")
+# The keyboard's car wake lets a paused read give the car its radio back (2026-12-06): /started says paused.
+_o20p = vw._paused
+try:
+    vw._paused = True;  _q20 = vw._started()
+    vw._paused = False; _r20 = vw._started()
+finally:
+    vw._paused = _o20p
+check("/started reports Vol− pause for the keyboard's car wake",
+      _q20.get("paused") is True and _r20.get("paused") is False, f"{_q20} {_r20}")
 
 # 21. A slow `termux-media-player info` does not end the playback (Kamil 2026-11-26) -------------
 # Live: reads stopped after a half / a third ("CHUNKED interrupted after 2 of 4", no key pressed).

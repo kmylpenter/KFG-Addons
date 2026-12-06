@@ -165,8 +165,8 @@ _paused = False
 # only while this is fresh (so pause/scrub work on what's playing) — otherwise the press was
 # meant only to change the volume and we must NOT fire a spurious read-back. PLAYING_MARKER
 # now comes from czytaj_paths (was a "MUST match piper_stream.py" copy — now genuinely SSOT).
-PLAYING_MARKER_FRESH_S = 6.0   # > the longest play-loop cycle (the 5s `info` timeout + 0.3s sleep)
-                               # so genuinely-playing audio never reads stale mid-playback
+PLAYING_MARKER_FRESH_S = 12.0  # > the longest play-loop cycle (the 10s `info` timeout + 0.3s sleep;
+                               # `info` takes 4-7 s, 2026-11-26) so playing audio never reads stale
 
 # Read-back counter: VolumeUp reads the last message; pressed again while a read is
 # still playing it steps one message further back (2=previous, 3=older, …). Resets to
@@ -488,9 +488,13 @@ def _gated_action(code: int) -> None:
 
 def _stop_termux_audio() -> None:
     """Silence czytaj's Termux-side audio (auto-read or an old read-back) before the keyboard
-    plays a read-back itself. termux-media-player stop costs ~2.4s from PRoot → detached thread."""
+    plays a read-back itself. termux-media-player stop costs ~2.4s from PRoot → detached thread.
+    Ask "is Termux playing?" BEFORE killing our read-back child: the kill clears it, and with the
+    heartbeat older than its window the answer was "no" → Termux kept reading under the keyboard's
+    read-back (live 2026-12-06, two reads at once). Its player is not latest-wins with ours."""
+    playing = _czytaj_audio_playing()
     _stop_previous_readback(stop_player=False)
-    if _czytaj_audio_playing():
+    if playing:
         threading.Thread(target=_media, args=("stop",), daemon=True).start()
 
 
@@ -554,7 +558,7 @@ def _read_back_miss(n: int) -> None:
 
 def _started() -> dict:
     """gap = this read is between two chunks (one ended, the next not sounding yet): the keyboard
-    shows its dot again for that silence (Kamil 2026-11-25)."""
+    shows its dot again for that silence (Kamil 2026-11-25). paused = Vol− paused it."""
     try:
         start_t = os.path.getmtime(AUDIO_START_STAMP)
     except OSError:
@@ -566,7 +570,8 @@ def _started() -> dict:
     # file mtimes come from the kernel's coarse clock (a tick behind time.time()) → small slack
     started = start_t >= _miss["t"] - 0.2
     return {"started": started, "alive": _miss["pending"] or is_readback_playing(),
-            "gap": started and gap_t > start_t}
+            "gap": started and gap_t > start_t,
+            "paused": _paused}   # keyboard's car wake lets the car have its radio back while paused (2026-12-06)
 
 
 BRIDGE_PORT = int(os.environ.get("CZYTAJ_BRIDGE_PORT", "47321"))
