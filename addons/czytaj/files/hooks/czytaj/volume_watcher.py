@@ -714,7 +714,8 @@ def _chunk(q: dict) -> "tuple[int, bytes]":
 
 def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 1) -> "tuple[int, bytes]":
     """/press from a keyboard that plays every read itself (stream=1). Termux never plays.
-    A 202 carries `preview` (readback_preview): the keyboard's card shows what is on its way."""
+    A 202 carries `preview` (readback_preview): the keyboard's card shows what is on its way; a 200
+    (cached wav) returns it as a third item, sent as the X-Czytaj-Preview header."""
     on_way = _kbs["waiting"] or _kbs["busy"]
     if fg != "termux" and not (app_playing or on_way):
         return 204, b""   # locked / other app and nothing reading → the press was only for volume
@@ -747,7 +748,7 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
         with open(wav, "rb") as f:
             data = f.read()
         _log("VOLKEY", "bridge read-back", n, "HIT bytes=", len(data), "(stream keyboard)")
-        return 200, data
+        return 200, data, _preview(n)   # the card stays ≥5 s even when the sound starts at once
     sid = _kb_stream_start(n, wait_new=False)
     _log("VOLKEY", "bridge read-back", n, "MISS → stream", sid)
     return 202, json.dumps({"stream": sid, "preview": _preview(n)}).encode()
@@ -893,11 +894,15 @@ def _serve_bridge() -> None:
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             ctype = "audio/wav"
+            extra = {}
             try:
                 if u.path == "/press":
-                    st, body = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
-                                      paused=q.get("paused") == "1", stream=q.get("stream") == "1",
-                                      at=int(q["n"]) if q.get("n", "").isdigit() else 1)
+                    res = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
+                                 paused=q.get("paused") == "1", stream=q.get("stream") == "1",
+                                 at=int(q["n"]) if q.get("n", "").isdigit() else 1)
+                    st, body = res[0], res[1]
+                    if len(res) > 2 and res[2]:   # json.dumps escapes to ASCII: safe in a header
+                        extra["X-Czytaj-Preview"] = json.dumps(res[2])
                     if st == 202 and body:
                         ctype = "application/json"
                 elif u.path == "/chunk":
@@ -917,6 +922,8 @@ def _serve_bridge() -> None:
             self.send_response(st)
             self.send_header("Content-Type", ctype if body else "text/plain")
             self.send_header("Content-Length", str(len(body)))
+            for k, v in extra.items():
+                self.send_header(k, v)
             self.end_headers()
             if body:
                 self.wfile.write(body)

@@ -1292,6 +1292,24 @@ finally:
     (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
      _k23, vw._readback_n, vw._last_read_ts, vw.readback_preview) = _o23p
     vw._kbs.clear(); vw._kbs.update(_k23)
+_wav23 = os.path.join(_tf.mkdtemp(prefix="czytaj-selftest-23-"), "hit.wav")
+with open(_wav23, "wb") as _f23:
+    _f23.write(b"RIFFwav")
+_o23h = (vw.readback_cached_wav, vw.readback_preview, vw._czytaj_audio_playing, dict(vw._kbs), vw._readback_n,
+         vw._last_read_ts)
+vw.readback_cached_wav = lambda n: _wav23
+vw.readback_preview = lambda n: {"n": n, "text": "Zdanie ż."}
+vw._czytaj_audio_playing = lambda: False
+try:
+    _rh = vw._press("at", "termux", False, stream=True, at=3)
+finally:
+    (vw.readback_cached_wav, vw.readback_preview, vw._czytaj_audio_playing, _k23h, vw._readback_n,
+     vw._last_read_ts) = _o23h
+    vw._kbs.clear(); vw._kbs.update(_k23h)
+    _sh.rmtree(os.path.dirname(_wav23), ignore_errors=True)
+check("cache HIT: the wav comes with its preview (the card stays ≥5 s), ASCII-safe for a header",
+      _rh[0] == 200 and _rh[1] == b"RIFFwav" and _rh[2] == {"n": 3, "text": "Zdanie ż."}
+      and json.dumps(_rh[2]).isascii(), str(_rh))
 check("key=at: reads the swiped-to message (no wait), the scrub follows it, a broken preview never fails the press",
       _ra[0] == 202 and json.loads(_ra[1]) == {"stream": 43, "preview": {"n": 4}} and _scrub_after == 4
       and _rb[0] == 202 and json.loads(_rb[1]) == {"stream": 43, "preview": {}}
