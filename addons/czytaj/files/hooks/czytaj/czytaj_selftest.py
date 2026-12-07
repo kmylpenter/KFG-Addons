@@ -1262,7 +1262,8 @@ check("preview: the first two sentences without markdown, a long one cut at a wo
       _h23b == "Pierwsze zdanie. Drugie zdanie!" and len(_long23) <= _sp22.PREVIEW_CHARS + 1
       and _long23.endswith("\u2026") and not _long23[:-1].endswith(" "),
       f"{_h23b!r} len={len(_long23)}")
-_o23 = (_sp22._resolve_active_transcript, _sp22._turn_texts)
+_o23 = (_sp22._resolve_active_transcript, _sp22._turn_texts, _sp22.claude_writing)
+_sp22.claude_writing = lambda path="", now=None: True
 _sp22._resolve_active_transcript = lambda: "/x.jsonl"
 _sp22._turn_texts = lambda p: ["Najstarsza.", "Środkowa.", "Najnowsza."]
 try:
@@ -1270,10 +1271,10 @@ try:
     _sp22._turn_texts = lambda p: []
     _p0 = _sp22.readback_preview(1)
 finally:
-    _sp22._resolve_active_transcript, _sp22._turn_texts = _o23
+    _sp22._resolve_active_transcript, _sp22._turn_texts, _sp22.claude_writing = _o23
 check("preview: n-th back with older/newer neighbours, clamped; an empty session = n 0",
-      _p1 == {"n": 1, "count": 3, "text": "Najnowsza.", "older": "Środkowa.", "newer": ""}
-      and _p3 == {"n": 3, "count": 3, "text": "Najstarsza.", "older": "", "newer": "Środkowa."}
+      _p1 == {"n": 1, "count": 3, "text": "Najnowsza.", "older": "Środkowa.", "newer": "", "writing": True}
+      and _p3 == {"n": 3, "count": 3, "text": "Najstarsza.", "older": "", "newer": "Środkowa.", "writing": True}
       and _p0["n"] == 0, f"{_p1} {_p3} {_p0}")
 _calls23 = []
 _o23p = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
@@ -1310,6 +1311,32 @@ finally:
 check("cache HIT: the wav comes with its preview (the card stays ≥5 s), ASCII-safe for a header",
       _rh[0] == 200 and _rh[1] == b"RIFFwav" and _rh[2] == {"n": 3, "text": "Zdanie ż."}
       and json.dumps(_rh[2]).isascii(), str(_rh))
+# Claude writing: Vol+ after a pause and the card's at=0 wait for that message; at=K never waits
+_calls23w = []
+_o23w = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+         dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.readback_preview)
+vw.readback_cached_wav = lambda n: ""
+vw._czytaj_audio_playing = lambda: False
+vw.claude_writing = lambda path="": True
+vw.readback_preview = lambda n: {"n": n}
+def _start23w(n, wait_new):
+    _calls23w.append((n, wait_new)); vw._kbs.update(waiting=False, busy=False); return 44
+vw._kb_stream_start = _start23w
+try:
+    _rp = vw._press("up", "termux", True, paused=True, stream=True)
+    _r0 = vw._press("at", "termux", False, stream=True, at=0)
+    vw.claude_writing = lambda path="": False
+    _r0done = vw._press("at", "termux", False, stream=True, at=0)
+finally:
+    (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+     _k23w, vw._readback_n, vw._last_read_ts, vw.readback_preview) = _o23w
+    vw._kbs.clear(); vw._kbs.update(_k23w)
+check("Claude writing: Vol+ after a pause and the card's at=0 wait for the new message; at=0 once written = the newest",
+      _rp[0] == 202 and json.loads(_rp[1]).get("waiting") is True
+      and _r0[0] == 202 and json.loads(_r0[1]).get("waiting") is True
+      and _r0done[0] == 202 and "waiting" not in json.loads(_r0done[1])
+      and _calls23w == [(1, True), (1, True), (1, False)],
+      f"{_rp} {_r0} {_r0done} calls={_calls23w}")
 check("key=at: reads the swiped-to message (no wait), the scrub follows it, a broken preview never fails the press",
       _ra[0] == 202 and json.loads(_ra[1]) == {"stream": 43, "preview": {"n": 4}} and _scrub_after == 4
       and _rb[0] == 202 and json.loads(_rb[1]) == {"stream": 43, "preview": {}}

@@ -728,10 +728,12 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
     writing_now = False
     if key == "fwd":
         n = _prev_readback_n()
-    elif key == "at":
+    elif key == "at":   # at=0: the card's "Claude is writing" slot → the message on its way
         n = _at_readback_n(at)
-    elif paused:
+        writing_now = at == 0 and claude_writing()
+    elif paused:   # from the newest again — and that may still be being written (Kamil 2026-12-07)
         n = _newest_readback_n()
+        writing_now = claude_writing()
     elif _kbs["waiting"]:   # 2nd Vol+ while waiting for the message being written: read what is there
         _next_readback_n(False)
         n = 1

@@ -1835,14 +1835,17 @@ def preview_head(raw: str, limit: int = PREVIEW_CHARS) -> str:
 def readback_preview(n: int = 1) -> dict:
     """The card above the screen while a read is on its way (Kamil 2026-12-07): the head of the n-th
     message back, of the one before it (older) and after it (newer); "" where there is none.
+    writing = Claude is still writing the next one (the card offers it right of the newest).
     n = 0 / count = 0 when the active session has no messages. No side effects."""
     path = _resolve_active_transcript()
     turns = _turn_texts(path) if path else []
+    writing = bool(path) and claude_writing(path)
     if not turns:
-        return {"n": 0, "count": 0, "text": "", "older": "", "newer": ""}
+        return {"n": 0, "count": 0, "text": "", "older": "", "newer": "", "writing": writing}
     n = max(1, min(int(n), len(turns)))
     head = lambda k: preview_head(turns[-k]) if 1 <= k <= len(turns) else ""
-    return {"n": n, "count": len(turns), "text": head(n), "older": head(n + 1), "newer": head(n - 1)}
+    return {"n": n, "count": len(turns), "text": head(n), "older": head(n + 1), "newer": head(n - 1),
+            "writing": writing}
 
 WRITING_STALE_S = 600.0   # a transcript untouched this long is not "being written" (crash, Esc)
 
