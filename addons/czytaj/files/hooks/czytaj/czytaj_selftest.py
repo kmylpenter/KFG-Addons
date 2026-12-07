@@ -1220,6 +1220,8 @@ _o22p = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czy
          dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.read_message_back)
 vw.readback_cached_wav = lambda n: ""
 vw._czytaj_audio_playing = lambda: False
+_o22pv = vw.readback_preview
+vw.readback_preview = lambda n: {"n": n}
 vw.read_message_back = lambda n: _calls22.append(("TERMUX", n))
 def _start22(n, wait_new):
     _calls22.append((n, wait_new))
@@ -1241,13 +1243,59 @@ finally:
     (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
      _k22, vw._readback_n, vw._last_read_ts, vw.read_message_back) = _o22p
     vw._kbs.clear(); vw._kbs.update(_k22)
+    vw.readback_preview = _o22pv
     _sh.rmtree(_d22, ignore_errors=True)
 check("/press stream=1: MISS → keyboard stream; Claude writing → waits; 2nd Vol+ → now; Vol− cancels; Termux never plays",
-      _r1[0] == 202 and json.loads(_r1[1]) == {"stream": 42}
-      and _r2[0] == 202 and json.loads(_r2[1]) == {"stream": 42, "waiting": True}
+      _r1[0] == 202 and json.loads(_r1[1]) == {"stream": 42, "preview": {"n": 1}}
+      and _r2[0] == 202 and json.loads(_r2[1]) == {"stream": 42, "waiting": True, "preview": {"n": 1}}
       and _r3[0] == 202 and _calls22 == [(1, False), (1, True), (1, False)]
       and _r4[0] == 204 and _cancelled,
       f"{_r1} {_r2} {_r3} {_r4} calls={_calls22} cancelled={_cancelled}")
+
+
+# 23. The keyboard's card: what is on its way, swiped through (Kamil 2026-12-07) ----------------
+# A 202 carries a preview (head of the n-th message back + its older/newer neighbours); /preview?n=
+# serves one with no side effects; key=at&n= reads the swiped-to message and the scrub follows it.
+_long23 = _sp22.preview_head("słowo " * 200)
+_h23b = _sp22.preview_head("Pierwsze zdanie. Drugie **zdanie**! Trzecie zdanie.")
+check("preview: the first two sentences without markdown, a long one cut at a word with …",
+      _h23b == "Pierwsze zdanie. Drugie zdanie!" and len(_long23) <= _sp22.PREVIEW_CHARS + 1
+      and _long23.endswith("\u2026") and not _long23[:-1].endswith(" "),
+      f"{_h23b!r} len={len(_long23)}")
+_o23 = (_sp22._resolve_active_transcript, _sp22._turn_texts)
+_sp22._resolve_active_transcript = lambda: "/x.jsonl"
+_sp22._turn_texts = lambda p: ["Najstarsza.", "Środkowa.", "Najnowsza."]
+try:
+    _p1 = _sp22.readback_preview(1); _p3 = _sp22.readback_preview(9)
+    _sp22._turn_texts = lambda p: []
+    _p0 = _sp22.readback_preview(1)
+finally:
+    _sp22._resolve_active_transcript, _sp22._turn_texts = _o23
+check("preview: n-th back with older/newer neighbours, clamped; an empty session = n 0",
+      _p1 == {"n": 1, "count": 3, "text": "Najnowsza.", "older": "Środkowa.", "newer": ""}
+      and _p3 == {"n": 3, "count": 3, "text": "Najstarsza.", "older": "", "newer": "Środkowa."}
+      and _p0["n"] == 0, f"{_p1} {_p3} {_p0}")
+_calls23 = []
+_o23p = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+         dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.readback_preview)
+vw.readback_cached_wav = lambda n: ""
+vw._czytaj_audio_playing = lambda: False
+vw.claude_writing = lambda path="": True   # key=at never waits, even while Claude writes
+vw.readback_preview = lambda n: {"n": n}
+vw._kb_stream_start = lambda n, wait_new: (_calls23.append((n, wait_new)), 43)[1]
+try:
+    _ra = vw._press("at", "termux", False, stream=True, at=4)
+    _scrub_after = vw._readback_n
+    vw.readback_preview = lambda n: (_ for _ in ()).throw(OSError("boom"))
+    _rb = vw._press("at", "termux", False, stream=True, at=2)
+finally:
+    (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+     _k23, vw._readback_n, vw._last_read_ts, vw.readback_preview) = _o23p
+    vw._kbs.clear(); vw._kbs.update(_k23)
+check("key=at: reads the swiped-to message (no wait), the scrub follows it, a broken preview never fails the press",
+      _ra[0] == 202 and json.loads(_ra[1]) == {"stream": 43, "preview": {"n": 4}} and _scrub_after == 4
+      and _rb[0] == 202 and json.loads(_rb[1]) == {"stream": 43, "preview": {}}
+      and _calls23 == [(4, False), (2, False)], f"{_ra} {_rb} scrub={_scrub_after} calls={_calls23}")
 
 print()
 if FAILS:

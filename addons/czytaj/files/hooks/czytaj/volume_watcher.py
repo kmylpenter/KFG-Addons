@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _speak import (  # noqa: E402
     _log, read_message_back, readback_cached_wav, is_readback_playing, _run_shell, _stop_previous_readback,
-    active_project_dir, readback_target, claude_writing,
+    active_project_dir, readback_target, claude_writing, readback_preview,
 )
 from czytaj_paths import (  # noqa: E402  — SSOT for paths (audit 2026-06-15)
     FLAG_DIR, SHIZUKU_FLAG, KEYPAUSE_STATE, PLAYING_MARKER, PREHEAT_MARKER, AUDIO_START_STAMP, AUDIO_GAP_STAMP,
@@ -498,6 +498,30 @@ def _stop_termux_audio() -> None:
         threading.Thread(target=_media, args=("stop",), daemon=True).start()
 
 
+def _at_readback_n(n: int) -> int:
+    """key=at from the keyboard's card (Kamil 2026-12-07): he swiped to the n-th message back and it
+    is read now. The scrub state follows it, so a Vol+ while it plays goes back from here."""
+    global _paused, _readback_n, _last_read_ts
+    with _action_lock:
+        _paused = False
+        try:
+            os.unlink(KEYPAUSE_STATE)
+        except OSError:
+            pass
+        _readback_n = max(1, int(n))
+        _last_read_ts = time.monotonic()
+        return _readback_n
+
+
+def _preview(n: int) -> dict:
+    """readback_preview that never fails a press: {} when the transcript can't be read."""
+    try:
+        return readback_preview(n)
+    except Exception as e:
+        _log("VOLKEY", "preview-error", repr(e))
+        return {}
+
+
 def _newest_readback_n() -> int:
     """Vol+ on a paused read-back (Kamil 2026-11-25): start again from the newest message. A Vol+
     pressed before the new reply reached the transcript read the previous one, and every further
@@ -509,16 +533,18 @@ def _newest_readback_n() -> int:
     return _next_readback_n(True)[0]
 
 
-def _press(key: str, fg: str, app_playing: bool, paused: bool = False, stream: bool = False) -> "tuple[int, bytes]":
+def _press(key: str, fg: str, app_playing: bool, paused: bool = False, stream: bool = False,
+           at: int = 1) -> "tuple[int, bytes]":
     """In-app playback bridge (2026-10-06): the Voice Keyboard got a volume key and asks what to
     do. fg = termux | locked | other (as the keyboard sees it); app_playing = its own player is
     on; key = up | down | fwd (double VolumeDown: one message forward). Returns (200, wav) →
     keyboard plays it; 202 → cache miss, Termux synthesises+plays it;
-    204 → nothing for the keyboard to play (volume-only, or handled here, e.g. a pause)."""
+    204 → nothing for the keyboard to play (volume-only, or handled here, e.g. a pause).
+    key = at reads the `at`-th message back (the keyboard's card, swiped there)."""
     if not load_settings()["keys"]:   # no /czytaj gate: on-demand works with reading OFF (2026-10-10)
         return 204, b""
     if stream:
-        return _press_stream(key, fg, app_playing, paused)
+        return _press_stream(key, fg, app_playing, paused, at)
     if fg != "termux" and not (app_playing or _czytaj_audio_playing()):
         return 204, b""   # locked / other app and nothing reading → the press was only for volume
     if key == "down":
@@ -527,6 +553,8 @@ def _press(key: str, fg: str, app_playing: bool, paused: bool = False, stream: b
         return 204, b""
     if key == "fwd":
         n, scrub = _prev_readback_n(), True
+    elif key == "at":
+        n, scrub = _at_readback_n(at), True
     elif paused:   # the keyboard's own read-back is paused by the user → from the newest again
         n, scrub = _newest_readback_n(), False
     else:
@@ -684,8 +712,9 @@ def _chunk(q: dict) -> "tuple[int, bytes]":
     return 504, b""
 
 
-def _press_stream(key: str, fg: str, app_playing: bool, paused: bool) -> "tuple[int, bytes]":
-    """/press from a keyboard that plays every read itself (stream=1). Termux never plays."""
+def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 1) -> "tuple[int, bytes]":
+    """/press from a keyboard that plays every read itself (stream=1). Termux never plays.
+    A 202 carries `preview` (readback_preview): the keyboard's card shows what is on its way."""
     on_way = _kbs["waiting"] or _kbs["busy"]
     if fg != "termux" and not (app_playing or on_way):
         return 204, b""   # locked / other app and nothing reading → the press was only for volume
@@ -698,6 +727,8 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool) -> "tuple[
     writing_now = False
     if key == "fwd":
         n = _prev_readback_n()
+    elif key == "at":
+        n = _at_readback_n(at)
     elif paused:
         n = _newest_readback_n()
     elif _kbs["waiting"]:   # 2nd Vol+ while waiting for the message being written: read what is there
@@ -709,7 +740,7 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool) -> "tuple[
     if writing_now:
         sid = _kb_stream_start(1, wait_new=True)
         _log("VOLKEY", "bridge read-back: Claude still writing → stream", sid, "waits for the new message")
-        return 202, json.dumps({"stream": sid, "waiting": True}).encode()
+        return 202, json.dumps({"stream": sid, "waiting": True, "preview": _preview(1)}).encode()
     _kb_cancel()
     wav = readback_cached_wav(n)
     if wav:
@@ -719,7 +750,7 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool) -> "tuple[
         return 200, data
     sid = _kb_stream_start(n, wait_new=False)
     _log("VOLKEY", "bridge read-back", n, "MISS → stream", sid)
-    return 202, json.dumps({"stream": sid}).encode()
+    return 202, json.dumps({"stream": sid, "preview": _preview(n)}).encode()
 
 
 # The keyboard shows a glowing dot from a Vol+ press until the sound starts (Kamil 2026-11-24: with a
@@ -865,16 +896,18 @@ def _serve_bridge() -> None:
             try:
                 if u.path == "/press":
                     st, body = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
-                                      paused=q.get("paused") == "1", stream=q.get("stream") == "1")
+                                      paused=q.get("paused") == "1", stream=q.get("stream") == "1",
+                                      at=int(q["n"]) if q.get("n", "").isdigit() else 1)
                     if st == 202 and body:
                         ctype = "application/json"
                 elif u.path == "/chunk":
                     st, body = _chunk(q)
                 elif u.path == "/sample":
                     st, body = _sample(q)
-                elif u.path in ("/status", "/toggle", "/set", "/started"):
+                elif u.path in ("/status", "/toggle", "/set", "/started", "/preview"):
                     fn = {"/status": lambda: _status(), "/toggle": _toggle_active_project, "/set": lambda: _set(q),
-                          "/started": _started}
+                          "/started": _started,
+                          "/preview": lambda: _preview(int(q["n"]) if q.get("n", "").isdigit() else 1)}
                     st, body, ctype = 200, json.dumps(fn[u.path]()).encode(), "application/json"
                 else:
                     st, body = 404, b""
