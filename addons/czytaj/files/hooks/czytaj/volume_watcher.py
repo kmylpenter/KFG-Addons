@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _speak import (  # noqa: E402
     _log, read_message_back, readback_cached_wav, is_readback_playing, _run_shell, _stop_previous_readback,
-    active_project_dir, readback_target, claude_writing, readback_preview,
+    active_project_dir, readback_target, claude_writing, readback_preview, turn_has_text,
 )
 from czytaj_paths import (  # noqa: E402  — SSOT for paths (audit 2026-06-15)
     FLAG_DIR, SHIZUKU_FLAG, KEYPAUSE_STATE, PLAYING_MARKER, PREHEAT_MARKER, AUDIO_START_STAMP, AUDIO_GAP_STAMP,
@@ -712,6 +712,13 @@ def _chunk(q: dict) -> "tuple[int, bytes]":
     return 504, b""
 
 
+def _reply_pending() -> bool:
+    """Vol+ waits for the message being written only while this turn has none yet; one Claude sent
+    before going on with tools is read at once (Kamil 2026-12-08). The card's at=0 ("Claude
+    pisze…" slot) still waits for the next one."""
+    return claude_writing() and not turn_has_text()
+
+
 def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 1) -> "tuple[int, bytes]":
     """/press from a keyboard that plays every read itself (stream=1). Termux never plays.
     A 202 carries `preview` (readback_preview): the keyboard's card shows what is on its way; a 200
@@ -733,13 +740,13 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
         writing_now = at == 0 and claude_writing()
     elif paused:   # from the newest again — and that may still be being written (Kamil 2026-12-07)
         n = _newest_readback_n()
-        writing_now = claude_writing()
+        writing_now = _reply_pending()
     elif _kbs["waiting"]:   # 2nd Vol+ while waiting for the message being written: read what is there
         _next_readback_n(False)
         n = 1
     else:
         n, scrub = _next_readback_n(app_playing or on_way)
-        writing_now = not scrub and claude_writing()
+        writing_now = not scrub and _reply_pending()
     if writing_now:
         sid = _kb_stream_start(1, wait_new=True)
         _log("VOLKEY", "bridge read-back: Claude still writing → stream", sid, "waits for the new message")

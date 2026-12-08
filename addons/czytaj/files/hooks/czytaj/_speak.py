@@ -1884,6 +1884,44 @@ def claude_writing(path: str = "", now: "float | None" = None) -> bool:
     return False
 
 
+def turn_has_text(path: str = "") -> bool:
+    """Claude already wrote a message in the current turn (since the last prompt) — one sent before
+    a tool call while the turn goes on (Kamil 2026-12-08: Vol+ waited for the turn to end instead of
+    reading the message already on screen). Tool results and meta entries don't end the search.
+    Reads ever larger tails: a turn's tool output can be megabytes (live: the text sat 1.4 MB back)."""
+    path = path or _resolve_active_transcript()
+    try:
+        size = os.path.getsize(path)
+    except (OSError, TypeError):
+        return False
+    span = 262144
+    while True:
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, size - span))
+                tail = f.read(size - max(0, size - span)).decode("utf-8", "replace").splitlines()
+        except OSError:
+            return False
+        for line in reversed(tail):
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            kind = m.get("type")
+            c = m.get("message", {}).get("content")
+            if kind == "assistant":
+                if any(isinstance(x, dict) and x.get("type") == "text" and x.get("text", "").strip()
+                       for x in (c if isinstance(c, list) else [])):
+                    return True
+            elif kind == "user" and not m.get("isMeta"):
+                if isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+                    continue
+                return False   # the prompt that started this turn
+        if span >= size:
+            return False
+        span *= 4
+
+
 def active_project_dir() -> str:
     """Project dir of the session on top (the read-back target): the transcript's last "cwd"."""
     path = _resolve_active_transcript()

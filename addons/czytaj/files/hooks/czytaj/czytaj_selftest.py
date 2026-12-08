@@ -1216,6 +1216,7 @@ check("/chunk: 200 a ready chunk, 204 past the last, 410 a replaced stream, 500 
 # /press stream=1: MISS → 202 {stream}; Claude writing → 202 waiting; 2nd Vol+ while waiting →
 # the newest now (no wait); Vol− cancels a stream on its way; Termux never plays.
 _calls22 = []
+_o22pth = vw.turn_has_text; vw.turn_has_text = lambda path="": False
 _o22p = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
          dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.read_message_back)
 vw.readback_cached_wav = lambda n: ""
@@ -1242,6 +1243,7 @@ try:
 finally:
     (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
      _k22, vw._readback_n, vw._last_read_ts, vw.read_message_back) = _o22p
+    vw.turn_has_text = _o22pth
     vw._kbs.clear(); vw._kbs.update(_k22)
     vw.readback_preview = _o22pv
     _sh.rmtree(_d22, ignore_errors=True)
@@ -1277,6 +1279,7 @@ check("preview: n-th back with older/newer neighbours, clamped; an empty session
       and _p3 == {"n": 3, "count": 3, "text": "Najstarsza.", "older": "", "newer": "Środkowa.", "writing": True}
       and _p0["n"] == 0, f"{_p1} {_p3} {_p0}")
 _calls23 = []
+_o23pth = vw.turn_has_text; vw.turn_has_text = lambda path="": False
 _o23p = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
          dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.readback_preview)
 vw.readback_cached_wav = lambda n: ""
@@ -1292,6 +1295,7 @@ try:
 finally:
     (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
      _k23, vw._readback_n, vw._last_read_ts, vw.readback_preview) = _o23p
+    vw.turn_has_text = _o23pth
     vw._kbs.clear(); vw._kbs.update(_k23)
 _wav23 = os.path.join(_tf.mkdtemp(prefix="czytaj-selftest-23-"), "hit.wav")
 with open(_wav23, "wb") as _f23:
@@ -1313,6 +1317,7 @@ check("cache HIT: the wav comes with its preview (the card stays ≥5 s), ASCII-
       and json.dumps(_rh[2]).isascii(), str(_rh))
 # Claude writing: Vol+ after a pause and the card's at=0 wait for that message; at=K never waits
 _calls23w = []
+_o23wth = vw.turn_has_text; vw.turn_has_text = lambda path="": False
 _o23w = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
          dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.readback_preview)
 vw.readback_cached_wav = lambda n: ""
@@ -1330,6 +1335,7 @@ try:
 finally:
     (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
      _k23w, vw._readback_n, vw._last_read_ts, vw.readback_preview) = _o23w
+    vw.turn_has_text = _o23wth
     vw._kbs.clear(); vw._kbs.update(_k23w)
 check("Claude writing: Vol+ after a pause and the card's at=0 wait for the new message; at=0 once written = the newest",
       _rp[0] == 202 and json.loads(_rp[1]).get("waiting") is True
@@ -1341,6 +1347,59 @@ check("key=at: reads the swiped-to message (no wait), the scrub follows it, a br
       _ra[0] == 202 and json.loads(_ra[1]) == {"stream": 43, "preview": {"n": 4}} and _scrub_after == 4
       and _rb[0] == 202 and json.loads(_rb[1]) == {"stream": 43, "preview": {}}
       and _calls23 == [(4, False), (2, False)], f"{_ra} {_rb} scrub={_scrub_after} calls={_calls23}")
+
+# 24. A message Claude sent mid-turn (before going on with tools) is read at once, not waited past
+# (Kamil 2026-12-08) ---------------------------------------------------------------------------
+_d24 = _tf.mkdtemp(prefix="czytaj-selftest-24-")
+def _tr24(name, entries):
+    p = os.path.join(_d24, name + ".jsonl")
+    with open(p, "w") as f:
+        for e in entries:
+            f.write(json.dumps(e) + "\n")
+    return p
+_A24 = lambda *blocks: {"type": "assistant", "message": {"stop_reason": "tool_use", "content": list(blocks)}}
+_U24 = lambda content: {"type": "user", "message": {"content": content}}
+_TX = {"type": "text", "text": "Sprawdzam, co zajmuje miejsce."}
+_TU = {"type": "tool_use"}
+_TR = [{"type": "tool_result"}]
+_h24 = {
+    "text-then-tools": _sp22.turn_has_text(_tr24("a", [_U24("q"), _A24(_TX), _A24(_TU), _U24(_TR), _A24(_TU), _U24(_TR)])),
+    "tools-only": _sp22.turn_has_text(_tr24("b", [_A24(_TX), _U24("q"), _A24(_TU), _U24(_TR)])),
+    "just-prompted": _sp22.turn_has_text(_tr24("c", [_A24(_TX), _U24("q")])),
+    "blank-text": _sp22.turn_has_text(_tr24("d", [_U24("q"), _A24({"type": "text", "text": "  "}), _A24(_TU)])),
+    "meta-skipped": _sp22.turn_has_text(_tr24("e", [_U24("q"), _A24(_TX), {"type": "user", "isMeta": True, "message": {"content": "x"}}])),
+    "missing": _sp22.turn_has_text(os.path.join(_d24, "none.jsonl")),
+    "text-past-1MB": _sp22.turn_has_text(_tr24("f", [_U24("q"), _A24(_TX), _A24(_TU)]
+                                              + [_U24([{"type": "tool_result", "content": "x" * 300000}])] * 4)),
+}
+_sh.rmtree(_d24, ignore_errors=True)
+check("turn_has_text: a message sent this turn counts past tool steps; the previous turn's or a blank one does not",
+      _h24 == {"text-then-tools": True, "tools-only": False, "just-prompted": False, "blank-text": False,
+               "meta-skipped": True, "missing": False, "text-past-1MB": True}, str(_h24))
+_calls24 = []
+_o24 = (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+        dict(vw._kbs), vw._readback_n, vw._last_read_ts, vw.readback_preview, vw.turn_has_text)
+vw.readback_cached_wav = lambda n: ""
+vw._czytaj_audio_playing = lambda: False
+vw.claude_writing = lambda path="": True
+vw.turn_has_text = lambda path="": True
+vw.readback_preview = lambda n: {"n": n}
+def _start24(n, wait_new):
+    _calls24.append((n, wait_new)); vw._kbs.update(waiting=False, busy=False); return 45
+vw._kb_stream_start = _start24
+try:
+    vw._kbs.update(waiting=False, busy=False); vw._last_read_ts = 0.0
+    _s1 = vw._press("up", "termux", False, stream=True)
+    _s2 = vw._press("up", "termux", True, paused=True, stream=True)
+    _s3 = vw._press("at", "termux", False, stream=True, at=0)   # the card's "Claude pisze" slot still waits
+finally:
+    (vw.readback_cached_wav, vw._kb_stream_start, vw.claude_writing, vw._czytaj_audio_playing,
+     _k24, vw._readback_n, vw._last_read_ts, vw.readback_preview, vw.turn_has_text) = _o24
+    vw._kbs.clear(); vw._kbs.update(_k24)
+check("Claude writing after a message this turn: Vol+ (and Vol+ after a pause) reads it now; at=0 waits for the next",
+      "waiting" not in json.loads(_s1[1]) and "waiting" not in json.loads(_s2[1])
+      and json.loads(_s3[1]).get("waiting") is True
+      and _calls24 == [(1, False), (1, False), (1, True)], f"{_s1} {_s2} {_s3} calls={_calls24}")
 
 print()
 if FAILS:
