@@ -1401,6 +1401,108 @@ check("Claude writing after a message this turn: Vol+ (and Vol+ after a pause) r
       and json.loads(_s3[1]).get("waiting") is True
       and _calls24 == [(1, False), (1, False), (1, True)], f"{_s1} {_s2} {_s3} calls={_calls24}")
 
+# 25. Source "Sztab" (Kamil 2026-12-09): the Terminator's morning report, night cards and the loops'
+# questions, read in the car. Variants = the Sztab page's dogOpcje (cases from .dog_opcje_smoke.js).
+import sztab as _sz
+_lit25 = lambda x: ",".join(o["lit"] + ("*" if o["polecane"] else "") for o in x)
+_q25 = ("TTA / niepodpisane deale (FB-fce7fe72): czy robotnicy mają widzieć deale niepodpisane? A (polecam) — "
+        "zostają widoczne dla biura, ale bez ✅ i poza zakładką Montaż; B — niepodpisane widzą tylko Kamil i Paweł G.; "
+        "C — niepodpisane znikają z TTA całkiem (godziny sprzedaży na „Nie związane”). Oraz: na który projekt przenieść 13,5 h Piotra?")
+_o25 = _sz.dog_opcje(_q25)
+_o25b = _sz.dog_opcje("ZOHO SIGN — wariant A wymaga TESTU. Wybierz: (A) wystawiasz testowy request (B) robie na zywym. Czy moge?")
+_o25c = _sz.dog_opcje("A — tak; B — nie, zostaw. Uwaga: A — to tylko przypomnienie")
+check("sztab: A/B/C found like the Sztab page (recommended, (A) form, last run, none without A)",
+      _lit25(_o25) == "A*,B,C" and _o25[1]["opis"] == "niepodpisane widzą tylko Kamil i Paweł G"
+      and _o25[2]["opis"] == "niepodpisane znikają z TTA całkiem (godziny sprzedaży na „Nie związane”)"
+      and [o["opis"] for o in _o25b] == ["wystawiasz testowy request", "robie na zywym"]
+      and [o["opis"] for o in _o25c] == ["tak", "nie, zostaw"]
+      and _sz.dog_opcje("A — tylko; B — ten. Potem A — x; B — y")[0]["opis"] == "x"
+      and all(_sz.dog_opcje(t) == [] for t in ("Opcja (A) jest jedyna.", "Punkt B — coś; punkt C — coś innego", "", None))
+      and _sz.odpowiedz_z_wyboru(_q25, "A", " Piotr ") == "A — zostają widoczne dla biura, ale bez ✅ i poza zakładką Montaż. Dopisek: Piotr"
+      and _sz.odpowiedz_z_wyboru(_q25, "D") == "", f"{_o25} {_o25b} {_o25c}")
+_data25 = {
+    "raport": {"data": "2026-12-09", "stan": "uwaga", "podsumowanie": "Skasuj stare wersje",
+               "sekcje": [{"tytul": "Noc Terminatora", "akapity": [{"tekst": "Bez zmian od wczoraj"}]},
+                          {"tytul": "Pusta", "akapity": []}]},
+    "aktualizacja": None,
+    "karty": [{"id": "NOC-1", "naglowek": "Naprawić licznik?", "scenariusz": "Ola tworzy 2 wyceny",
+               "pytanie": "Czy liczyć osobno?", "tak": "Tak, osobno"}],
+    "cqPytania": [{"id": "CQ-1", "naglowek": "Krzywa gotówki", "projekt": "Terminator",
+                   "tekst": "Deal bez daty. Przykład: umowa 100 000 → tydzień 0. A (polecam) — oba poza krzywą; B — oba w tygodniu 0."},
+                  {"id": "CQ-2", "naglowek": "Zalecam testowy dokument. Tak = wystawiasz. Nie = ręcznie.", "tekst": "x"},
+                  {"id": "CQ-3", "naglowek": "Podaj rok", "tekst": "Podaj rok."}, {"naglowek": "bez id"}],
+}
+_it25 = _sz.items(_data25)
+_sp25 = [i["speak"] for i in _it25]
+check("sztab: report first, then night cards, then questions — header, example, variants, said as words",
+      [i["kind"] for i in _it25] == ["raport", "karta", "cq", "cq", "cq"]
+      and _sp25[0].startswith("Raport poranny z 9 grudnia. Stan: uwaga. Skasuj stare wersje. Noc Terminatora. Bez zmian od wczoraj.")
+      and "Pusta" not in _sp25[0]
+      and "Przykład: Ola tworzy 2 wyceny." in _sp25[1] and "Tak: Tak, osobno. Nie: Odrzucam." in _sp25[1]
+      and [o["decyzja"] for o in _it25[1]["opcje"]] == ["approved", "rejected"]
+      and _sp25[2].startswith("Pytanie 1 z 3, Terminator. Krzywa gotówki.")
+      and "Przykład: umowa 100 000, potem tydzień 0." in _sp25[2]
+      and "Warianty. A, polecany: oba poza krzywą. B: oba w tygodniu 0." in _sp25[2]
+      and "Tak: wystawiasz." in _sp25[3] and _sp25[3].endswith("Odpowiedz tak albo nie.")
+      and _sp25[4].endswith("Bez wariantów, odpowiedź własnymi słowami.")
+      and "=" not in " ".join(_sp25) and "→" not in " ".join(_sp25), "\n".join(_sp25))
+_pv25 = _sz.preview(_it25, 2, "cached")
+check("sztab: card preview — older = next item, newer = previous, variants for the answer",
+      _pv25["n"] == 2 and _pv25["count"] == 5 and _pv25["text"] == "Naprawić licznik?"
+      and _pv25["older"] == "Krzywa gotówki" and _pv25["newer"] == "Skasuj stare wersje"
+      and _pv25["src"] == "sztab" and [o["lit"] for o in _pv25["opcje"]] == ["A", "B"]
+      and _sz.preview([], 3)["count"] == 0 and _sz.preview(_it25, 99)["n"] == 5, str(_pv25))
+_d25 = _tf.mkdtemp(prefix="czytaj-selftest-25-")
+_env25, _f25 = os.environ.get("CZYTAJ_SZTAB_CACHE"), _sz._fetch
+os.environ["CZYTAJ_SZTAB_CACHE"] = os.path.join(_d25, "sztab.json")
+_n25 = []
+def _ok25():
+    _n25.append(1); return {"raport": {"data": "d%d" % len(_n25)}}
+def _bad25():
+    _n25.append(1); raise RuntimeError("offline")
+try:
+    _sz._fetch = _ok25
+    _l1 = _sz.load()
+    _l2 = _sz.load()
+    _l3 = _sz.load(now=time.time() + _sz.SZTAB_TTL_S + 1)
+    _sz._fetch = _bad25
+    _l4 = _sz.load(refresh=True)
+    os.unlink(os.environ["CZYTAJ_SZTAB_CACHE"])
+    _l5 = _sz.load()
+finally:
+    _sz._fetch = _f25
+    if _env25 is None:
+        os.environ.pop("CZYTAJ_SZTAB_CACHE", None)
+    else:
+        os.environ["CZYTAJ_SZTAB_CACHE"] = _env25
+    _sh.rmtree(_d25, ignore_errors=True)
+check("sztab: one fetch per TTL, a failed fetch reads the last good copy, nothing at all = empty",
+      [x[1] for x in (_l1, _l2, _l3, _l4, _l5)] == ["fresh", "cached", "fresh", "stale", "none"]
+      and _l4[0]["raport"]["data"] == "d2" and _l5[0] == {} and len(_n25) == 4,
+      str([(x[1], x[0]) for x in (_l1, _l2, _l3, _l4, _l5)]))
+_calls25 = []
+_o25w = (vw._sztab_items, vw._kb_stream_start, vw._czytaj_audio_playing, dict(vw._sztab), dict(vw._kbs))
+vw._sztab_items = lambda refresh=False: _it25
+vw._czytaj_audio_playing = lambda: False
+def _start25(n, wait_new, target=None):
+    _calls25.append((n, target(n)[0][:12])); return 77
+vw._kb_stream_start = _start25
+try:
+    vw._sztab["n"] = 0
+    _r25 = [vw._press_sztab("up"), vw._press_sztab("up"), vw._press_sztab("fwd"), vw._press_sztab("at", 3),
+            vw._press_sztab("up"), vw._press_sztab("at", 50)]
+    _down25 = vw._press_sztab("down")
+    vw._sztab_items = lambda refresh=False: []
+    _empty25 = vw._press_sztab("up")
+finally:
+    (vw._sztab_items, vw._kb_stream_start, vw._czytaj_audio_playing, _s25, _k25) = _o25w
+    vw._sztab.clear(); vw._sztab.update(_s25); vw._kbs.clear(); vw._kbs.update(_k25)
+check("sztab press: Vol+ next, previous back, at = that item, past the end = the last; Vol− and an empty list = 204",
+      [n for n, _ in _calls25] == [1, 2, 1, 3, 4, 5]
+      and all(r[0] == 202 and json.loads(r[1])["stream"] == 77 for r in _r25)
+      and json.loads(_r25[3][1])["preview"]["n"] == 3 and _calls25[2][1] == "Raport poran"
+      and _down25[0] == 204 and _empty25[0] == 204, f"{_calls25} {[r[0] for r in _r25]}")
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")

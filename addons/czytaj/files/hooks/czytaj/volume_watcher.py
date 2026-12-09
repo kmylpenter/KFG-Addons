@@ -605,7 +605,7 @@ def _kb_cancel() -> bool:
     return was
 
 
-def _kb_stream_start(n: int, wait_new: bool) -> int:
+def _kb_stream_start(n: int, wait_new: bool, target=None) -> int:
     _kb_cancel()
     with _kbs_lock:
         sid = _kbs["id"]
@@ -619,7 +619,7 @@ def _kb_stream_start(n: int, wait_new: bool) -> int:
     except OSError:
         pass
     os.makedirs(d, exist_ok=True)
-    threading.Thread(target=_kb_stream_run, args=(sid, d, n, wait_new), daemon=True).start()
+    threading.Thread(target=_kb_stream_run, args=(sid, d, n, wait_new, target), daemon=True).start()
     return sid
 
 
@@ -627,7 +627,7 @@ def _kb_current(sid: int) -> bool:
     return _kbs["id"] == sid
 
 
-def _kb_stream_run(sid: int, d: str, n: int, wait_new: bool) -> None:
+def _kb_stream_run(sid: int, d: str, n: int, wait_new: bool, target=None) -> None:
     try:
         if wait_new:
             from _speak import _resolve_active_transcript, _turn_texts
@@ -643,7 +643,7 @@ def _kb_stream_run(sid: int, d: str, n: int, wait_new: bool) -> None:
             with _kbs_lock:
                 _kbs["waiting"] = False
             _log("VOLKEY", "bridge stream", sid, f"new message after {time.monotonic() - t0:.1f}s")
-        text, save, cached = readback_target(n)
+        text, save, cached = (target or readback_target)(n)
         if not text:
             open(os.path.join(d, "failed"), "w").close()
             return
@@ -761,6 +761,72 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
     sid = _kb_stream_start(n, wait_new=False)
     _log("VOLKEY", "bridge read-back", n, "MISS → stream", sid)
     return 202, json.dumps({"stream": sid, "preview": _preview(n)}).encode()
+
+
+# ── Source "Sztab" (Kamil 2026-12-09) ─────────────────────────────────────────────────────────
+# In the car he listens to the Terminator's Sztab (morning report, night cards, the loops' questions
+# with A/B/C) — see sztab.py. The keyboard asks with src=sztab; n counts FROM THE FIRST item (not back
+# from the newest), Vol+ / the car's "next" goes to the next one, "previous" (key=fwd) back. Same
+# stream machinery, same read-back cache (session dir "sztab", keyed by the spoken text).
+_sztab = {"n": 0, "items": [], "state": ""}
+
+
+def _sztab_items(refresh: bool = False) -> "list[dict]":
+    import sztab
+    data, state = sztab.load(refresh=refresh)
+    lst = sztab.items(data)
+    _sztab.update(items=lst, state=state)
+    return lst
+
+
+def _sztab_target(n: int, lst: "list[dict] | None" = None) -> "tuple[str, str, str]":
+    """The stream gets the list it was pressed on: a refresh meanwhile does not shift the item."""
+    from _speak import _readback_cache_path, _readback_cache_get
+    lst = _sztab["items"] if lst is None else lst
+    if not lst:
+        return "", "", ""
+    text = lst[max(1, min(int(n), len(lst))) - 1]["speak"]
+    return text, _readback_cache_path("sztab", text), _readback_cache_get("sztab", text)
+
+
+def _sztab_preview(n: int, refresh: bool = False) -> dict:
+    import sztab
+    try:
+        lst = _sztab_items(refresh)
+    except Exception as e:
+        _log("SZTAB", "preview-error", repr(e))
+        lst = []
+    return sztab.preview(lst, n or max(1, _sztab["n"]), _sztab["state"])
+
+
+def _press_sztab(key: str, at: int = 1) -> "tuple[int, bytes]":
+    """/press?src=sztab: key = at (item `at`, 1 = first) | up (next) | fwd (previous) | down (stop).
+    200 cached wav (+ preview), 202 {stream, preview}, 204 nothing (empty list / Vol−)."""
+    if key == "down":
+        if _kb_cancel():
+            _log("SZTAB", "stream cancelled (Vol−)")
+        return 204, b""
+    lst = _sztab_items()
+    if not lst:
+        _log("SZTAB", "press", key, "empty list, state=", _sztab["state"])
+        return 204, b""
+    if _czytaj_audio_playing():
+        _stop_termux_audio()
+    cur = _sztab["n"]
+    n = at if key == "at" else (cur - 1 if key == "fwd" else cur + 1)
+    n = _sztab["n"] = max(1, min(int(n), len(lst)))
+    _kb_cancel()
+    import sztab
+    pv = sztab.preview(lst, n, _sztab["state"])
+    text, _save, wav = _sztab_target(n, lst)
+    if wav:
+        with open(wav, "rb") as f:
+            data = f.read()
+        _log("SZTAB", "press", key, "n=", n, "HIT bytes=", len(data))
+        return 200, data, pv
+    sid = _kb_stream_start(n, wait_new=False, target=lambda k: _sztab_target(k, lst))
+    _log("SZTAB", "press", key, "n=", n, "MISS → stream", sid, "len=", len(text))
+    return 202, json.dumps({"stream": sid, "preview": pv}).encode()
 
 
 # The keyboard shows a glowing dot from a Vol+ press until the sound starts (Kamil 2026-11-24: with a
@@ -905,7 +971,18 @@ def _serve_bridge() -> None:
             ctype = "audio/wav"
             extra = {}
             try:
-                if u.path == "/press":
+                if u.path == "/press" and q.get("src") == "sztab":
+                    res = _press_sztab(q.get("key", ""), int(q["n"]) if q.get("n", "").isdigit() else 1)
+                    st, body = res[0], res[1]
+                    if len(res) > 2 and res[2]:
+                        extra["X-Czytaj-Preview"] = json.dumps(res[2])
+                    if st == 202 and body:
+                        ctype = "application/json"
+                elif u.path == "/preview" and q.get("src") == "sztab":
+                    n = int(q["n"]) if q.get("n", "").isdigit() else 0
+                    st, body, ctype = 200, json.dumps(_sztab_preview(n, q.get("refresh") == "1")).encode(), \
+                        "application/json"
+                elif u.path == "/press":
                     res = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
                                  paused=q.get("paused") == "1", stream=q.get("stream") == "1",
                                  at=int(q["n"]) if q.get("n", "").isdigit() else 1)
