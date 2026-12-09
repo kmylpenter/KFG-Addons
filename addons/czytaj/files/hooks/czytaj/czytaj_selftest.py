@@ -1449,7 +1449,7 @@ check("sztab: report first, then night cards, then questions — header, example
 _pv25 = _sz.preview(_it25, 2, "cached")
 check("sztab: card preview — older = next item, newer = previous, variants for the answer",
       _pv25["n"] == 2 and _pv25["count"] == 5 and _pv25["text"] == "Naprawić licznik?"
-      and _pv25["older"] == "Krzywa gotówki" and _pv25["newer"] == "Skasuj stare wersje"
+      and _pv25["older"] == "Krzywa gotówki" and _pv25["newer"] == "Raport poranny, 9 grudnia — Skasuj stare wersje"
       and _pv25["src"] == "sztab" and [o["lit"] for o in _pv25["opcje"]] == ["A", "B"]
       and _sz.preview([], 3)["count"] == 0 and _sz.preview(_it25, 99)["n"] == 5, str(_pv25))
 _ls25 = _sz.listing(_it25, "fresh")

@@ -170,6 +170,14 @@ def _raport_mowa(r: dict, tytul: str) -> str:
     return " ".join(parts)
 
 
+def _raport_tytul(r: dict, nazwa: str) -> str:
+    """The row / card head: what it is first ("Raport poranny, 9 grudnia"), then the summary — the
+    summary alone ("Wznów go w Budzie…") did not say it was the report (Kamil 2026-12-09)."""
+    t = nazwa + (", " + _dzien(r["data"]) if r.get("data") else "")
+    p = _clean(r.get("podsumowanie"))
+    return t + (" — " + p if p else "")
+
+
 def _opcje_mowa(op: "list[dict]") -> str:
     if not op:
         return ""
@@ -184,12 +192,12 @@ def items(data: dict) -> "list[dict]":
     r = (data or {}).get("raport")
     if isinstance(r, dict) and r:
         out.append({"id": "raport-" + str(r.get("data", "")), "kind": "raport",
-                    "title": _clean(r.get("podsumowanie")) or "Raport poranny",
+                    "title": _raport_tytul(r, "Raport poranny"),
                     "speak": _raport_mowa(r, "Raport poranny"), "opcje": []})
     a = (data or {}).get("aktualizacja")
     if isinstance(a, dict) and a.get("sekcje"):
         out.append({"id": "aktualizacja-" + str(a.get("data", "")), "kind": "raport",
-                    "title": _clean(a.get("podsumowanie")) or "Aktualizacja raportu",
+                    "title": _raport_tytul(a, "Aktualizacja raportu"),
                     "speak": _raport_mowa(a, "Aktualizacja raportu"), "opcje": []})
     karty = [k for k in ((data or {}).get("karty") or []) if isinstance(k, dict)]
     for i, k in enumerate(karty, 1):
