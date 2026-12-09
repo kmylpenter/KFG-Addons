@@ -982,6 +982,10 @@ def _serve_bridge() -> None:
                     n = int(q["n"]) if q.get("n", "").isdigit() else 0
                     st, body, ctype = 200, json.dumps(_sztab_preview(n, q.get("refresh") == "1")).encode(), \
                         "application/json"
+                elif u.path == "/list" and q.get("src") == "sztab":
+                    import sztab
+                    lst = _sztab_items(q.get("refresh") == "1")
+                    st, body, ctype = 200, json.dumps(sztab.listing(lst, _sztab["state"])).encode(), "application/json"
                 elif u.path == "/press":
                     res = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
                                  paused=q.get("paused") == "1", stream=q.get("stream") == "1",

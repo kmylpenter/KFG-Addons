@@ -1452,6 +1452,10 @@ check("sztab: card preview — older = next item, newer = previous, variants for
       and _pv25["older"] == "Krzywa gotówki" and _pv25["newer"] == "Skasuj stare wersje"
       and _pv25["src"] == "sztab" and [o["lit"] for o in _pv25["opcje"]] == ["A", "B"]
       and _sz.preview([], 3)["count"] == 0 and _sz.preview(_it25, 99)["n"] == 5, str(_pv25))
+_ls25 = _sz.listing(_it25, "fresh")
+check("sztab: the car's folder lists every item in reading order, n from 1",
+      _ls25["count"] == 5 and [r["n"] for r in _ls25["items"]] == [1, 2, 3, 4, 5]
+      and _ls25["items"][2] == {"n": 3, "id": "CQ-1", "kind": "cq", "title": "Krzywa gotówki"}, str(_ls25))
 _d25 = _tf.mkdtemp(prefix="czytaj-selftest-25-")
 _env25, _f25 = os.environ.get("CZYTAJ_SZTAB_CACHE"), _sz._fetch
 os.environ["CZYTAJ_SZTAB_CACHE"] = os.path.join(_d25, "sztab.json")

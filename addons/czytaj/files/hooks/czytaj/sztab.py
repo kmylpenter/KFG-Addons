@@ -304,3 +304,10 @@ def preview(lst: "list[dict]", n: int, state: str = "") -> dict:
             "src": "sztab", "state": state, "id": it["id"], "kind": it["kind"],
             "opcje": [{"lit": o["lit"], "krotki": o.get("krotki") or head(o["opis"], OPCJA_ZNAKI),
                        "polecane": bool(o.get("polecane"))} for o in it["opcje"]]}
+
+
+def listing(lst: "list[dict]", state: str = "") -> dict:
+    """The Android Auto folder (GET /list?src=sztab): one row per item, n from 1, in reading order."""
+    return {"src": "sztab", "state": state, "count": len(lst),
+            "items": [{"n": i, "id": it["id"], "kind": it["kind"], "title": head(it["title"], 120)}
+                      for i, it in enumerate(lst, 1)]}
