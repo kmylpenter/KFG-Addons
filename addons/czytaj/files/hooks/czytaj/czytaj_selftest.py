@@ -1528,6 +1528,24 @@ check("okna listing: on screen / writing + the reply's head, shortened; none = '
       and _l26["items"][1]["subtitle"].startswith("na ekranie · Claude pisze — Gotowe. słowo")
       and _l26["items"][1]["subtitle"].endswith("\u2026") and _l26["items"][1]["title"] == "UtilityHub",
       repr(_l26))
+_l26b = _okna.listing(_w26[:1], {"@2": {"head": "Ok.", "time": "14:32"}})
+check("okna listing: the last reply's time leads the subtitle",
+      _l26b["items"][0]["subtitle"] == "14:32 — Ok.", repr(_l26b))
+import tempfile as _tf26
+_d26 = _tf26.mkdtemp()
+_t26 = os.path.join(_d26, "t.jsonl")
+with open(_t26, "w") as _f26:
+    _f26.write(json.dumps({"type": "assistant", "timestamp": "2026-12-11T08:05:00Z",
+                           "message": {"content": [{"type": "text", "text": "Gotowe."}]}}) + "\n")
+    _f26.write(json.dumps({"type": "assistant", "timestamp": "2026-12-11T09:00:00Z",
+                           "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"text": "x"}}]}}) + "\n")
+    _f26.write(json.dumps({"type": "user", "timestamp": "2026-12-11T09:01:00Z",
+                           "message": {"content": [{"type": "text", "text": "assistant"}]}}) + "\n")
+import datetime as _dt26
+_want26 = _dt26.datetime(2026, 12, 11, 8, 5, tzinfo=_dt26.timezone.utc).astimezone().strftime("%H:%M")
+check("okna: the last reply time = the newest assistant TEXT entry, in local time",
+      _okna.last_reply_time(_t26) == _want26 and _okna.last_reply_time(_t26 + ".none") == "",
+      _okna.last_reply_time(_t26))
 check("okna select refuses anything but a tmux window id", not _okna.select("claude:1; rm") and not _okna.select(""))
 
 print()

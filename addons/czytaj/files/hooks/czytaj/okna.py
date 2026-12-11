@@ -59,14 +59,47 @@ def _short(text: str, limit: int = SUBTITLE_CHARS) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
 
 
+def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
+    """Local HH:MM of the newest assistant entry with text in the transcript ("" when none in its
+    tail) — when Claude last answered there (Kamil 2026-12-11: which window is fresh)."""
+    import datetime
+    import json
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - tail_bytes))
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    for raw in reversed(lines):
+        if b'"assistant"' not in raw or b'"text"' not in raw:
+            continue
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        c = (o.get("message") or {}).get("content")
+        if o.get("type") != "assistant" or not isinstance(c, list) \
+                or not any(isinstance(x, dict) and x.get("type") == "text" and x.get("text", "").strip() for x in c):
+            continue
+        ts = o.get("timestamp") or ""
+        try:
+            t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+        return t.astimezone().strftime("%H:%M")
+    return ""
+
+
 def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
-    """Rows for the car: title = the project, subtitle = on screen / writing + the head of its newest
-    reply. `info[id]` = {"head": str, "writing": bool} (from the transcript; missing = unknown)."""
+    """Rows for the car: title = the project, subtitle = the time of its last reply, on screen /
+    writing, and the head of that reply. `info[id]` = {"head": str, "writing": bool, "time": "HH:MM"}
+    (from the transcript; missing = unknown)."""
     info = info or {}
     items = []
     for w in wins:
         i = info.get(w["id"], {})
-        tags = []
+        tags = [i["time"]] if i.get("time") else []
         if w["active"]:
             tags.append("na ekranie")
         if i.get("writing"):
@@ -120,7 +153,8 @@ def window_info(wins: "list[dict]") -> "dict[str, dict]":
             t = _transcript_for_project(w["path"])
             turns = _turn_texts(t) if t else []
             info[w["id"]] = {"head": preview_head(turns[-1]) if turns else "",
-                             "writing": bool(t) and claude_writing(t)}
+                             "writing": bool(t) and claude_writing(t),
+                             "time": last_reply_time(t) if t else ""}
         except Exception:
             info[w["id"]] = {}
     return info
