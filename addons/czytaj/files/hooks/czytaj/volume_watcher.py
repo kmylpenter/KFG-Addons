@@ -854,11 +854,15 @@ def _press_okno(win_id: str) -> "tuple[int, bytes]":
 
 
 def _okno_step(q: dict) -> dict:
-    """/okno?step=1: put the next Claude Code window on screen, no read (the car's "Okno" button).
-    → {"ok", "id", "window"}; play then reads that window's newest reply."""
+    """/okno?step=1 (or -1): put the next Claude Code window on screen, no read (the car's "Okno"
+    button); play then reads that window's newest reply. /okno alone: just which window is on
+    screen. → {"ok", "id", "window"}."""
     import okna
     import _speak
     wins = okna.windows()
+    if q.get("step") not in ("1", "-1"):
+        w = next((x for x in wins if x["active"]), None)
+        return {"ok": bool(w), "id": w["id"] if w else "", "window": w["name"] if w else ""}
     wid = okna.next_id(wins, -1 if q.get("step") == "-1" else 1)
     ok = bool(wid) and okna.select(wid)
     _speak._tmux_active_cache["t"] = 0.0
@@ -872,7 +876,7 @@ def _send(q: dict) -> dict:
     dictation done in the car with the screen off)."""
     import okna
     text = q.get("text", "")
-    ok, name = okna.send(text, enter=q.get("enter") == "1")
+    ok, name = okna.send(text, enter=q.get("enter") == "1", win_id=q.get("w", ""))
     _log("OKNA", "send", "ok" if ok else "FAILED", name, "chars=", len(text), "enter=", q.get("enter") == "1")
     return {"ok": ok, "window": name}
 

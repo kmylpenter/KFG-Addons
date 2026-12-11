@@ -183,10 +183,13 @@ def active_id() -> str:
     return ""
 
 
-def send(text: str = "", enter: bool = False) -> "tuple[bool, str]":
-    """Type `text` (literally) and/or press Enter in the window on top. → (ok, window name)."""
+def send(text: str = "", enter: bool = False, win_id: str = "") -> "tuple[bool, str]":
+    """Type `text` (literally) and/or press Enter in window `win_id` — the one on screen when the
+    car dictation stopped (Kamil 2026-12-11: he switched windows while it was transcribed and the
+    message landed in the other one) — or, without it, the window on top. → (ok, window name)."""
     wins = windows()
-    w = next((x for x in wins if x["active"]), None)
+    w = next((x for x in wins if x["id"] == win_id), None) if win_id else None
+    w = w or next((x for x in wins if x["active"]), None)
     if not w:
         return False, ""
     ok = True
