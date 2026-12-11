@@ -1456,7 +1456,16 @@ check("sztab: card preview — older = next item, newer = previous, variants for
 _ls25 = _sz.listing(_it25, "fresh")
 check("sztab: the car's folder lists every item in reading order, n from 1",
       _ls25["count"] == 5 and [r["n"] for r in _ls25["items"]] == [1, 2, 3, 4, 5]
-      and _ls25["items"][2] == {"n": 3, "id": "CQ-1", "kind": "cq", "title": "Krzywa gotówki"}, str(_ls25))
+      and _ls25["items"][2] == {"n": 3, "id": "CQ-1", "kind": "cq", "title": "Krzywa gotówki"}
+      and _ls25["items"][1]["title"] == "Czy liczyć osobno?", str(_ls25))
+# the car's rows say where an item belongs and what it asks, without "Zalecam:" (Kamil 2026-12-11)
+_e25 = [_sz.etykieta(x) for x in _sz.items({"cqPytania": [
+    {"id": "CQ-9", "naglowek": "Zalecam: odpisz „zamknij” — gotowe", "zakladka": "Umowy",
+     "tekst": "ZOHO SIGN / korekta (FB-6fe315f9) — wariant A wymaga testu"},
+    {"id": "CQ-8", "naglowek": "Zalecam: tak", "zakladka": "",
+     "tekst": "Długie zdanie bez tematu na początku. Potem — coś jeszcze"}]})]
+check("sztab rows: tab · topic first, then the ask without 'Zalecam:'",
+      _e25 == ["Umowy · Zoho Sign / korekta: Odpisz „zamknij” — gotowe", "Tak"], str(_e25))
 _d25 = _tf.mkdtemp(prefix="czytaj-selftest-25-")
 _env25, _f25 = os.environ.get("CZYTAJ_SZTAB_CACHE"), _sz._fetch
 os.environ["CZYTAJ_SZTAB_CACHE"] = os.path.join(_d25, "sztab.json")

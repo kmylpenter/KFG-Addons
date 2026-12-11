@@ -185,6 +185,29 @@ def _opcje_mowa(op: "list[dict]") -> str:
         f"{o['lit']}{', polecany' if o['polecane'] else ''}: {_zdanie(o['opis'])}" for o in op)
 
 
+_ZALECAM = re.compile(r"^\s*zalecam\s*:\s*", re.I)
+_REF = re.compile(r"\s*\((?:FB|CQ|DP|NOC)-[^)]*\)")
+
+
+def _temat(tekst: str) -> str:
+    """The topic a loop question opens with ("ZOHO SIGN / korekta (FB-6fe315f9) — …" → "Zoho Sign /
+    korekta"); "" when the text does not open with one."""
+    head = tekst.split(" \u2014 ", 1)[0] if " \u2014 " in tekst[:90] else ""
+    head = _REF.sub("", head).strip(" :.-")
+    if len(head) > 45 or ". " in head:   # a sentence, not a topic
+        return ""
+    return " ".join(w.capitalize() if w.isupper() and len(w) > 3 else w for w in head.split())
+
+
+def etykieta(it: dict) -> str:
+    """The row in the car (Kamil 2026-12-11: 69 rows that all began "Zalecam: odpisz…", nothing said
+    what each was about): where it belongs first, then what it asks — without the "Zalecam:"."""
+    gdzie = it.get("gdzie", "")
+    co = _ZALECAM.sub("", it.get("co") or it.get("title", ""))
+    co = co[:1].upper() + co[1:]
+    return f"{gdzie}: {co}" if gdzie else co
+
+
 def items(data: dict) -> "list[dict]":
     """The reading list built from one getPoranek answer. Each item: {id, kind (raport|karta|cq),
     title (card head), speak (what is read), opcje (A/B/C for an answer)}."""
@@ -210,6 +233,7 @@ def items(data: dict) -> "list[dict]":
         tak, nie = _clean(k.get("tak")) or "Akceptuję", _clean(k.get("nie")) or "Odrzucam"
         parts.append(f"Odpowiedzi. Tak: {_zdanie(tak)} Nie: {_zdanie(nie)}")
         out.append({"id": str(k.get("id") or ""), "kind": "karta", "title": nag, "speak": " ".join(parts),
+                    "gdzie": _clean(k.get("zakladka")), "co": _clean(k.get("pytanie")) or nag,
                     "opcje": [{"lit": "A", "opis": tak, "decyzja": "approved"},
                               {"lit": "B", "opis": nie, "decyzja": "rejected"}]})
     cq = [c for c in ((data or {}).get("cqPytania") or []) if isinstance(c, dict) and c.get("id")]
@@ -228,7 +252,10 @@ def items(data: dict) -> "list[dict]":
             parts.append("Odpowiedz tak albo nie.")
         else:
             parts.append("Bez wariantów, odpowiedź własnymi słowami.")
+        temat = _temat(tekst)
         out.append({"id": c["id"], "kind": "cq", "title": nag, "speak": " ".join(parts),
+                    "gdzie": " \u00b7 ".join(x for x in (_clean(c.get("zakladka")), temat) if x),
+                    "co": _ZALECAM.sub("", nag),
                     "opcje": [{"lit": o["lit"], "opis": o["opis"], "krotki": o["krotki"],
                                "polecane": o["polecane"]} for o in op]})
     for x in out:
@@ -317,5 +344,5 @@ def preview(lst: "list[dict]", n: int, state: str = "") -> dict:
 def listing(lst: "list[dict]", state: str = "") -> dict:
     """The Android Auto folder (GET /list?src=sztab): one row per item, n from 1, in reading order."""
     return {"src": "sztab", "state": state, "count": len(lst),
-            "items": [{"n": i, "id": it["id"], "kind": it["kind"], "title": head(it["title"], 120)}
+            "items": [{"n": i, "id": it["id"], "kind": it["kind"], "title": head(etykieta(it), 120)}
                       for i, it in enumerate(lst, 1)]}
