@@ -853,6 +853,20 @@ def _press_okno(win_id: str) -> "tuple[int, bytes]":
     return _press_stream("at", "termux", False, False, at=1)
 
 
+def _okno_step(q: dict) -> dict:
+    """/okno?step=1: put the next Claude Code window on screen, no read (the car's "Okno" button).
+    → {"ok", "id", "window"}; play then reads that window's newest reply."""
+    import okna
+    import _speak
+    wins = okna.windows()
+    wid = okna.next_id(wins, -1 if q.get("step") == "-1" else 1)
+    ok = bool(wid) and okna.select(wid)
+    _speak._tmux_active_cache["t"] = 0.0
+    name = next((w["name"] for w in wins if w["id"] == wid), "")
+    _log("OKNA", "step", "ok" if ok else "FAILED", wid, name)
+    return {"ok": ok, "id": wid, "window": name}
+
+
 def _send(q: dict) -> dict:
     """/send?enter=1&text=…: type into / press Enter in the window on top (the car's "Wyślij",
     dictation done in the car with the screen off)."""
@@ -1029,6 +1043,8 @@ def _serve_bridge() -> None:
                         extra["X-Czytaj-Preview"] = json.dumps(res[2])
                     if st == 202 and body:
                         ctype = "application/json"
+                elif u.path == "/okno":
+                    st, body, ctype = 200, json.dumps(_okno_step(q)).encode(), "application/json"
                 elif u.path == "/send":
                     st, body, ctype = 200, json.dumps(_send(q)).encode(), "application/json"
                 elif u.path == "/press":

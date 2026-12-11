@@ -1555,6 +1555,10 @@ _want26 = _dt26.datetime(2026, 12, 11, 8, 5, tzinfo=_dt26.timezone.utc).astimezo
 check("okna: the last reply time = the newest assistant TEXT entry, in local time",
       _okna.last_reply_time(_t26) == _want26 and _okna.last_reply_time(_t26 + ".none") == "",
       _okna.last_reply_time(_t26))
+_n26 = [{"id": "@1", "active": False}, {"id": "@4", "active": True}, {"id": "@7", "active": False}]
+check("okna next window wraps around and goes back", _okna.next_id(_n26) == "@7"
+      and _okna.next_id(_n26[:2]) == "@1" and _okna.next_id(_n26, -1) == "@1" and _okna.next_id([]) == "",
+      _okna.next_id(_n26))
 check("okna select refuses anything but a tmux window id", not _okna.select("claude:1; rm") and not _okna.select(""))
 
 print()

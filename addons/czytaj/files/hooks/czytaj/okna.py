@@ -167,6 +167,15 @@ def select(win_id: str) -> bool:
     return tmux("select-window", "-t", win_id)[0] == 0
 
 
+def next_id(wins: "list[dict]", delta: int = 1) -> str:
+    """The window `delta` places after the one on screen (wrapping) — the car's "Okno" button
+    (Kamil 2026-12-11: the Peugeot Boxer's Android Auto shows no browse list)."""
+    if not wins:
+        return ""
+    i = next((k for k, w in enumerate(wins) if w["active"]), -1)
+    return wins[(i + delta) % len(wins)]["id"]
+
+
 def active_id() -> str:
     for w in windows():
         if w["active"]:
