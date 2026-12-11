@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import subprocess
+import time
 import sys
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1506,6 +1507,28 @@ check("sztab press: Vol+ next, previous back, at = that item, past the end = the
       and all(r[0] == 202 and json.loads(r[1])["stream"] == 77 for r in _r25)
       and json.loads(_r25[3][1])["preview"]["n"] == 3 and _calls25[2][1] == "Raport poran"
       and _down25[0] == 204 and _empty25[0] == 204, f"{_calls25} {[r[0] for r in _r25]}")
+
+# 26. Source "Okna" (Kamil 2026-12-11): the car lists the open Claude Code windows -----------------
+import okna as _okna
+_H26 = "/data/data/com.termux/files/home"
+_out26 = "\n".join([
+    "0\t100\tauto-wznow\t@1\t1\t1\t" + _H26,                        # detached: not his
+    "1\t300\tclaude\t@20\t3\t1\t" + _H26 + "/projekty/UtilityHub",
+    "1\t300\tclaude\t@2\t1\t0\t" + _H26 + "/projekty/Dzienne-petle",
+    "1\t200\tstary\t@9\t1\t1\t" + _H26 + "/projekty/X",             # attached but older
+    "garbage"])
+_w26 = _okna.parse(_out26, _H26)
+check("okna: only the session shown in Termux, in tmux order, PRoot paths, names = projects",
+      [(w["id"], w["name"], w["path"], w["active"]) for w in _w26]
+      == [("@2", "Dzienne-petle", "/root/projekty/Dzienne-petle", False),
+          ("@20", "UtilityHub", "/root/projekty/UtilityHub", True)], repr(_w26))
+_l26 = _okna.listing(_w26, {"@20": {"head": "Gotowe. " + "słowo " * 40, "writing": True}})
+check("okna listing: on screen / writing + the reply's head, shortened; none = 'brak odpowiedzi'",
+      _l26["count"] == 2 and _l26["items"][0]["subtitle"] == "brak odpowiedzi"
+      and _l26["items"][1]["subtitle"].startswith("na ekranie · Claude pisze — Gotowe. słowo")
+      and _l26["items"][1]["subtitle"].endswith("\u2026") and _l26["items"][1]["title"] == "UtilityHub",
+      repr(_l26))
+check("okna select refuses anything but a tmux window id", not _okna.select("claude:1; rm") and not _okna.select(""))
 
 print()
 if FAILS:

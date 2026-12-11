@@ -829,6 +829,40 @@ def _press_sztab(key: str, at: int = 1) -> "tuple[int, bytes]":
     return 202, json.dumps({"stream": sid, "preview": pv}).encode()
 
 
+# ── Source "Okna" (Kamil 2026-12-11) ───────────────────────────────────────────────────────────
+# Android Auto lists the open Claude Code windows; picking one switches Termux to it (tmux, works with
+# the screen off) and reads its newest reply — then everything acts on that window. See okna.py.
+
+def _okna_list() -> dict:
+    import okna
+    wins = okna.windows()
+    out = okna.listing(wins, okna.window_info(wins))
+    _log("OKNA", "list", out["count"], "windows")
+    return out
+
+
+def _press_okno(win_id: str) -> "tuple[int, bytes]":
+    """/press?src=okna&w=@3: show that window, then read its newest reply (like the card's key=at n=1)."""
+    import okna
+    import _speak
+    if not okna.select(win_id):
+        _log("OKNA", "select failed", win_id)
+        return 204, b""
+    _speak._tmux_active_cache["t"] = 0.0   # the read must resolve the window just put on top
+    _log("OKNA", "selected", win_id)
+    return _press_stream("at", "termux", False, False, at=1)
+
+
+def _send(q: dict) -> dict:
+    """/send?enter=1&text=…: type into / press Enter in the window on top (the car's "Wyślij",
+    dictation done in the car with the screen off)."""
+    import okna
+    text = q.get("text", "")
+    ok, name = okna.send(text, enter=q.get("enter") == "1")
+    _log("OKNA", "send", "ok" if ok else "FAILED", name, "chars=", len(text), "enter=", q.get("enter") == "1")
+    return {"ok": ok, "window": name}
+
+
 # The keyboard shows a glowing dot from a Vol+ press until the sound starts (Kamil 2026-11-24: with a
 # synth taking seconds he couldn't tell whether the press worked, so he pressed again). After a 202
 # it polls /started: started = an AUDIO-START since that press; alive = the read is still on its way
@@ -986,6 +1020,17 @@ def _serve_bridge() -> None:
                     import sztab
                     lst = _sztab_items(q.get("refresh") == "1")
                     st, body, ctype = 200, json.dumps(sztab.listing(lst, _sztab["state"])).encode(), "application/json"
+                elif u.path == "/list" and q.get("src") == "okna":
+                    st, body, ctype = 200, json.dumps(_okna_list()).encode(), "application/json"
+                elif u.path == "/press" and q.get("src") == "okna":
+                    res = _press_okno(q.get("w", ""))
+                    st, body = res[0], res[1]
+                    if len(res) > 2 and res[2]:
+                        extra["X-Czytaj-Preview"] = json.dumps(res[2])
+                    if st == 202 and body:
+                        ctype = "application/json"
+                elif u.path == "/send":
+                    st, body, ctype = 200, json.dumps(_send(q)).encode(), "application/json"
                 elif u.path == "/press":
                     res = _press(q.get("key", ""), q.get("fg", "other"), q.get("playing") == "1",
                                  paused=q.get("paused") == "1", stream=q.get("stream") == "1",

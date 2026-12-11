@@ -1,0 +1,154 @@
+"""czytaj source "Okna" (Kamil 2026-12-11): in the car Android Auto lists the open Claude Code windows
+(the tmux windows of the session shown in Termux) instead of a single "Najnowsza odpowiedź". Picking one
+switches Termux to that window — through tmux itself, so it works with the phone's screen off — and
+reads its newest reply; the media buttons, Vol+ and dictation then act on that window, as if he had
+switched by hand. "Wyślij" in the car presses Enter in the window on top; dictation done in the car
+with the screen off arrives here as text typed into it.
+
+czytaj runs under Termux's uid (PRoot), so it opens tmux's private socket directly (same as
+_speak._tmux_active_transcript_raw). Pure parsing (`parse`, `listing`) is separate from the tmux calls
+so the selftest can check it without a tmux server.
+"""
+from __future__ import annotations
+
+import glob
+import os
+import subprocess
+
+from czytaj_paths import TERMUX_HOME, TERMUX_PREFIX
+
+SEP = "\t"
+FMT = SEP.join(("#{session_attached}", "#{session_activity}", "#{session_name}", "#{window_id}",
+                "#{window_index}", "#{window_active}", "#{pane_current_path}"))
+SUBTITLE_CHARS = 90
+
+
+def guest_path(path: str, home: str = TERMUX_HOME) -> str:
+    """tmux reports Termux's native path; czytaj and Claude Code see PRoot's /root."""
+    path = (path or "").strip()
+    if path == home or path.startswith(home + "/"):
+        return "/root" + path[len(home):]
+    return path
+
+
+def parse(out: str, home: str = TERMUX_HOME) -> "list[dict]":
+    """`list-windows -a -F FMT` → the windows of the session shown in Termux (attached; when several
+    are, the most recently active), in tmux order. A detached background session (auto-wznow, the
+    watchdogs) is not his: it never shows up in the car."""
+    rows = []
+    for line in (out or "").splitlines():
+        p = line.split(SEP)
+        if len(p) < 7 or not p[0].isdigit() or int(p[0]) < 1:
+            continue
+        rows.append({"activity": int(p[1]) if p[1].isdigit() else 0, "session": p[2], "id": p[3],
+                     "index": int(p[4]) if p[4].isdigit() else 0, "active": p[5] == "1",
+                     "path": guest_path(p[6], home)})
+    if not rows:
+        return []
+    shown = max(rows, key=lambda r: r["activity"])["session"]
+    wins = [r for r in rows if r["session"] == shown]
+    for r in wins:
+        r["name"] = os.path.basename(r["path"].rstrip("/")) or r["path"] or f"Okno {r['index']}"
+    return sorted(wins, key=lambda r: r["index"])
+
+
+def _short(text: str, limit: int = SUBTITLE_CHARS) -> str:
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+
+
+def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
+    """Rows for the car: title = the project, subtitle = on screen / writing + the head of its newest
+    reply. `info[id]` = {"head": str, "writing": bool} (from the transcript; missing = unknown)."""
+    info = info or {}
+    items = []
+    for w in wins:
+        i = info.get(w["id"], {})
+        tags = []
+        if w["active"]:
+            tags.append("na ekranie")
+        if i.get("writing"):
+            tags.append("Claude pisze")
+        head = _short(i.get("head", ""))
+        sub = " · ".join(tags)
+        sub = f"{sub} — {head}" if sub and head else (sub or head or "brak odpowiedzi")
+        items.append({"id": w["id"], "title": w["name"], "subtitle": sub, "active": w["active"]})
+    return {"items": items, "count": len(items)}
+
+
+# ── tmux ────────────────────────────────────────────────────────────────────────────────────────
+_sock_cache = {"v": ""}
+
+
+def _tmux_bin() -> str:
+    return os.path.join(TERMUX_PREFIX, "bin", "tmux")
+
+
+def tmux(*args: str, timeout: float = 4) -> "tuple[int, str]":
+    """Run tmux on the first socket with a server behind it (a stale tmux-0 from PRoot has none)."""
+    tb = _tmux_bin()
+    if not os.path.isfile(tb):
+        return 127, ""
+    socks = ([_sock_cache["v"]] if _sock_cache["v"] else []) + \
+        sorted(glob.glob(os.path.join(TERMUX_PREFIX, "var", "run", "tmux-*", "default")),
+               key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
+    for sock in socks:
+        try:
+            r = subprocess.run([tb, "-S", sock, *args], capture_output=True, text=True, timeout=timeout)
+        except (subprocess.SubprocessError, OSError):
+            continue
+        if r.returncode == 0:
+            _sock_cache["v"] = sock
+            return 0, r.stdout
+    _sock_cache["v"] = ""
+    return 1, ""
+
+
+def windows() -> "list[dict]":
+    rc, out = tmux("list-windows", "-a", "-F", FMT)
+    return parse(out) if rc == 0 else []
+
+
+def window_info(wins: "list[dict]") -> "dict[str, dict]":
+    """The head of each window's newest reply and whether Claude is still writing there."""
+    from _speak import _transcript_for_project, _turn_texts, claude_writing, preview_head
+    info = {}
+    for w in wins:
+        try:
+            t = _transcript_for_project(w["path"])
+            turns = _turn_texts(t) if t else []
+            info[w["id"]] = {"head": preview_head(turns[-1]) if turns else "",
+                             "writing": bool(t) and claude_writing(t)}
+        except Exception:
+            info[w["id"]] = {}
+    return info
+
+
+def select(win_id: str) -> bool:
+    """Show window `win_id` (e.g. "@3") in Termux — works with the screen off."""
+    if not win_id.startswith("@") or not win_id[1:].isdigit():
+        return False
+    return tmux("select-window", "-t", win_id)[0] == 0
+
+
+def active_id() -> str:
+    for w in windows():
+        if w["active"]:
+            return w["id"]
+    return ""
+
+
+def send(text: str = "", enter: bool = False) -> "tuple[bool, str]":
+    """Type `text` (literally) and/or press Enter in the window on top. → (ok, window name)."""
+    wins = windows()
+    w = next((x for x in wins if x["active"]), None)
+    if not w:
+        return False, ""
+    ok = True
+    if text:
+        ok = tmux("send-keys", "-t", w["id"], "-l", text)[0] == 0
+    if ok and enter:
+        ok = tmux("send-keys", "-t", w["id"], "Enter")[0] == 0
+    return ok, w["name"]
