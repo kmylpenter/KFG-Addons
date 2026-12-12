@@ -880,14 +880,15 @@ def _okno_step(q: dict) -> dict:
     screen. → {"ok", "id", "window"}."""
     import okna
     import _speak
-    wins = okna.windows()
     if q.get("w"):   # /okno?w=@3: that window on screen, no read (the Claude car app's first tap)
         wid = q["w"]
+        wins = okna.windows_recent()   # only for its name: no second tmux call (~1 s)
         ok = okna.select(wid)
         _speak._tmux_active_cache["t"] = 0.0
         name = next((w["name"] for w in wins if w["id"] == wid), "")
         _log("OKNA", "select", "ok" if ok else "FAILED", wid, name)
         return {"ok": ok, "id": wid, "window": name}
+    wins = okna.windows()
     if q.get("step") not in ("1", "-1"):
         w = next((x for x in wins if x["active"]), None)
         return {"ok": bool(w), "id": w["id"] if w else "", "window": w["name"] if w else ""}
