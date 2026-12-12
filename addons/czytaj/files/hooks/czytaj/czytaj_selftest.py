@@ -1280,11 +1280,15 @@ with open(_tp, "w") as _f:
         _a("m3", "tool_use", _T("Którą wersję?")), _a("m3", "tool_use", _U("AskUserQuestion")),
         _a("m4", "end_turn", _T("Odpowiedź dla Kamila.")),
         _a("m5", "tool_use", _T("Let me check the next file.")), _a("m5", "tool_use", _U("Read")),
+        _a("m6", "tool_use", _T("Kamil: krótko, ale do Ciebie.")), _a("m6", "tool_use", _U("Bash")),
+        _a("m7", "tool_use", {"type": "tool_use", "name": "Bash", "input": {"command":
+            "python3 ~/.claude/hooks/czytaj/do_kamila.py <<'EOF'\nKamil: przez narzędzie.\nDruga linia.\nEOF"}}),
     ]) + "\n")
 _rt = _sp22._turn_texts(_tp)
-check("queue: replies, long notes and questions only — short notes between tool calls left out",
-      len(_rt) == 3 and _rt[0].startswith("Długa notatka") and _rt[1] == "Którą wersję?"
-      and _rt[2] == "Odpowiedź dla Kamila.", repr([x[:20] for x in _rt]))
+check("queue: replies, long notes, questions, „Kamil:” and do_kamila.py — short notes between tool calls left out",
+      len(_rt) == 5 and _rt[0].startswith("Długa notatka") and _rt[1] == "Którą wersję?"
+      and _rt[2] == "Odpowiedź dla Kamila." and _rt[3] == "Kamil: krótko, ale do Ciebie."
+      and _rt[4] == "Kamil: przez narzędzie.\nDruga linia.", repr([x[:20] for x in _rt]))
 import shutil as _sh; _sh.rmtree(_tdir, ignore_errors=True)
 _o23 = (_sp22._resolve_active_transcript, _sp22._turn_texts, _sp22.claude_writing)
 _sp22.claude_writing = lambda path="", now=None: True

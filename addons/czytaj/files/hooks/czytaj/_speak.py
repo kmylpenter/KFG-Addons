@@ -1503,14 +1503,27 @@ _TURN_TEXTS_TTL_S = 2.5   # match the tmux active-window cache; covers a rapid V
 
 
 NOTE_KEEP_CHARS = 400   # a note before a tool call this long is still written to Kamil
+FLAG = "Kamil:"         # a message that starts so is written to him, however short (2026-12-12)
+_DO_KAMILA_RE = re.compile(r"do_kamila\.py\s*<<-?\s*'?\"?(\w+)'?\"?\s*\n(.*?)\n\s*\1\s*$", re.S | re.M)
+
+
+def _do_kamila_text(block) -> str:
+    """The message of a Bash call to do_kamila.py (heredoc), or ''."""
+    if not (isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Bash"):
+        return ""
+    cmd = (block.get("input") or {}).get("command") or ""
+    if "do_kamila.py" not in cmd:
+        return ""
+    m = _DO_KAMILA_RE.search(cmd)
+    return m.group(2).strip() if m else ""
 
 
 def is_reply(stop_reason, text: str) -> bool:
     """A message written TO Kamil, not a note on the way (Kamil 2026-12-12: the short notes and the
     thinking aloud between tool calls buried the answer to his message — previous/next had to hunt
     for it). A reply ends the turn (stop_reason end_turn / max_tokens / none recorded); a note is
-    followed by a tool call (stop_reason tool_use) — unless it is long, then it is an answer too."""
-    return stop_reason != "tool_use" or len(text) >= NOTE_KEEP_CHARS
+    followed by a tool call (stop_reason tool_use) — unless it is long, or starts with [FLAG]."""
+    return stop_reason != "tool_use" or len(text) >= NOTE_KEEP_CHARS or text.lstrip().startswith(FLAG)
 
 
 def _turn_texts(transcript_path: str) -> list[str]:
@@ -1567,7 +1580,11 @@ def _turn_texts(transcript_path: str) -> list[str]:
         joined = "\n".join(parts).strip()
         if joined:
             entries.append((m.get("id"), m.get("stop_reason"), joined))
-    msgs = [t for mid, stop, t in entries if is_reply(stop, t) or mid in asks]
+        for c in content:   # a message sent through do_kamila.py: always to Kamil
+            said = _do_kamila_text(c)
+            if said:
+                entries.append((m.get("id"), "do_kamila", said))
+    msgs = [t for mid, stop, t in entries if stop == "do_kamila" or is_reply(stop, t) or mid in asks]
     if key is not None:
         _turn_texts_cache["key"] = key
         _turn_texts_cache["ts"] = now
