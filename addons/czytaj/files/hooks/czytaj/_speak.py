@@ -1504,7 +1504,8 @@ _TURN_TEXTS_TTL_S = 2.5   # match the tmux active-window cache; covers a rapid V
 
 NOTE_KEEP_CHARS = 400   # a note before a tool call this long is still written to Kamil
 FLAG = "Kamil:"         # a message that starts so is written to him, however short (2026-12-12)
-_DO_KAMILA_RE = re.compile(r"do_kamila\.py\s*<<-?\s*'?\"?(\w+)'?\"?\s*\n(.*?)\n\s*\1\s*$", re.S | re.M)
+_DO_KAMILA_RE = re.compile(r"(?:^|[;&|]\s*)python3?\s+\S*do_kamila\.py\s*<<-?\s*'?\"?(\w+)'?\"?\s*\n(.*?)\n\s*\1\s*$",
+                           re.S | re.M)   # run with python, not a file written by `cat > do_kamila.py`
 
 
 def _do_kamila_text(block) -> str:

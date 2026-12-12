@@ -1283,6 +1283,8 @@ with open(_tp, "w") as _f:
         _a("m6", "tool_use", _T("Kamil: krótko, ale do Ciebie.")), _a("m6", "tool_use", _U("Bash")),
         _a("m7", "tool_use", {"type": "tool_use", "name": "Bash", "input": {"command":
             "python3 ~/.claude/hooks/czytaj/do_kamila.py <<'EOF'\nKamil: przez narzędzie.\nDruga linia.\nEOF"}}),
+        _a("m8", "tool_use", {"type": "tool_use", "name": "Bash", "input": {"command":
+            "cd x && cat > do_kamila.py <<'EOF'\nprint('kod')\nEOF"}}),
     ]) + "\n")
 _rt = _sp22._turn_texts(_tp)
 check("queue: replies, long notes, questions, „Kamil:” and do_kamila.py — short notes between tool calls left out",
