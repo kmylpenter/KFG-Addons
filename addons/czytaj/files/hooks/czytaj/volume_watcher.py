@@ -1056,6 +1056,9 @@ def _serve_bridge() -> None:
                         extra["X-Czytaj-Preview"] = json.dumps(res[2])
                     if st == 202 and body:
                         ctype = "application/json"
+                elif u.path == "/messenger/status":
+                    import messenger
+                    st, body, ctype = 200, json.dumps(messenger.status()).encode(), "application/json"
                 elif u.path == "/okno":
                     st, body, ctype = 200, json.dumps(_okno_step(q)).encode(), "application/json"
                 elif u.path == "/send":

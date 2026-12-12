@@ -57,12 +57,26 @@ def save(body: bytes) -> int:
                           "messages": msgs[-MAX_MESSAGES:]})
     p = store_path()
     with _lock:
+        seen = status().get("seen") or {}
+        for pkg, ms in (d.get("seen") or {}).items():
+            if isinstance(pkg, str) and re.fullmatch(r"[\w.]{1,120}", pkg):
+                seen[pkg] = max(int(ms or 0), int(seen.get(pkg) or 0))
         os.makedirs(os.path.dirname(p), exist_ok=True)
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"conversations": convs, "saved": time.time()}, f, ensure_ascii=False)
+            json.dump({"conversations": convs, "seen": seen, "saved": time.time()}, f, ensure_ascii=False)
         os.replace(tmp, p)
     return len(convs)
+
+
+def status() -> dict:
+    """GET /messenger/status — for the keyboard's Start page: {seen: {package: last ms}, saved: s}."""
+    try:
+        with open(store_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return {"seen": d.get("seen") or {}, "saved": d.get("saved") or 0}
+    except (OSError, ValueError):
+        return {"seen": {}, "saved": 0}
 
 
 def load(refresh: bool = False) -> "tuple[list, str]":
