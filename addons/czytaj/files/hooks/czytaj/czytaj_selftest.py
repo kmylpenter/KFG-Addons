@@ -1265,6 +1265,27 @@ check("preview: the first two sentences without markdown, a long one cut at a wo
       _h23b == "Pierwsze zdanie. Drugie zdanie!" and len(_long23) <= _sp22.PREVIEW_CHARS + 1
       and _long23.endswith("\u2026") and not _long23[:-1].endswith(" "),
       f"{_h23b!r} len={len(_long23)}")
+# the queue holds replies to Kamil, not notes between tool calls (2026-12-12)
+_tdir = _tf.mkdtemp(prefix="czytaj-selftest-replies-", dir=os.path.expanduser("~/.claude"))
+_tp = os.path.join(_tdir, "t.jsonl")
+def _a(mid, stop, *blocks):
+    return json.dumps({"type": "assistant", "message": {"id": mid, "stop_reason": stop, "content": list(blocks)}})
+_T = lambda t: {"type": "text", "text": t}
+_U = lambda n: {"type": "tool_use", "name": n, "input": {}}
+with open(_tp, "w") as _f:
+    _f.write("\n".join([
+        json.dumps({"type": "user", "message": {"content": "pytanie"}}),
+        _a("m1", "tool_use", _T("Sprawdzam plik.")), _a("m1", "tool_use", _U("Bash")),
+        _a("m2", "tool_use", _T("Długa notatka. " * 40)), _a("m2", "tool_use", _U("Bash")),
+        _a("m3", "tool_use", _T("Którą wersję?")), _a("m3", "tool_use", _U("AskUserQuestion")),
+        _a("m4", "end_turn", _T("Odpowiedź dla Kamila.")),
+        _a("m5", "tool_use", _T("Let me check the next file.")), _a("m5", "tool_use", _U("Read")),
+    ]) + "\n")
+_rt = _sp22._turn_texts(_tp)
+check("queue: replies, long notes and questions only — short notes between tool calls left out",
+      len(_rt) == 3 and _rt[0].startswith("Długa notatka") and _rt[1] == "Którą wersję?"
+      and _rt[2] == "Odpowiedź dla Kamila.", repr([x[:20] for x in _rt]))
+import shutil as _sh; _sh.rmtree(_tdir, ignore_errors=True)
 _o23 = (_sp22._resolve_active_transcript, _sp22._turn_texts, _sp22.claude_writing)
 _sp22.claude_writing = lambda path="", now=None: True
 _sp22._resolve_active_transcript = lambda: "/x.jsonl"

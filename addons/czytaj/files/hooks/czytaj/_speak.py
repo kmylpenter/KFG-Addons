@@ -1502,11 +1502,22 @@ _turn_texts_cache = {"key": None, "ts": 0.0, "val": []}
 _TURN_TEXTS_TTL_S = 2.5   # match the tmux active-window cache; covers a rapid VolumeUp scrub burst
 
 
+NOTE_KEEP_CHARS = 400   # a note before a tool call this long is still written to Kamil
+
+
+def is_reply(stop_reason, text: str) -> bool:
+    """A message written TO Kamil, not a note on the way (Kamil 2026-12-12: the short notes and the
+    thinking aloud between tool calls buried the answer to his message — previous/next had to hunt
+    for it). A reply ends the turn (stop_reason end_turn / max_tokens / none recorded); a note is
+    followed by a tool call (stop_reason tool_use) — unless it is long, then it is an answer too."""
+    return stop_reason != "tool_use" or len(text) >= NOTE_KEEP_CHARS
+
+
 def _turn_texts(transcript_path: str) -> list[str]:
-    """Each assistant message (one transcript entry's concatenated text), oldest→
-    newest — the granularity VolumeUp steps back through (n-th from the end). Each
-    reply bubble is its own entry even when several are emitted in one turn around
-    tool calls, which matches how the user thinks of 'messages'.
+    """Each assistant message written to Kamil ([is_reply]; plus the text asking him a question),
+    oldest→newest — the granularity previous/next and VolumeUp step back through (n-th from the
+    end), the window list's preview and the read-back cache. Notes between tool calls are left out
+    (2026-12-12); the live auto-read still speaks them as they come.
 
     M5 (audit 2026-06-15): memoized by (path, mtime, size) for a short TTL so a rapid VolumeUp
     scrub burst — and precache.py's n=1..N loop (which calls this once per turn) — don't
@@ -1535,7 +1546,8 @@ def _turn_texts(transcript_path: str) -> list[str]:
             lines = f.readlines()
     except OSError:
         return []
-    msgs: list[str] = []
+    entries: list = []
+    asks: set = set()      # message ids that ask Kamil something (AskUserQuestion)
     for line in lines:
         try:
             msg = json.loads(line)
@@ -1543,14 +1555,19 @@ def _turn_texts(transcript_path: str) -> list[str]:
             continue
         if msg.get("type") != "assistant":
             continue
-        content = msg.get("message", {}).get("content", [])
+        m = msg.get("message", {})
+        content = m.get("content", [])
         if not isinstance(content, list):
             continue
+        if any(isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "AskUserQuestion"
+               for c in content):
+            asks.add(m.get("id"))
         parts = [c["text"] for c in content
                  if isinstance(c, dict) and c.get("type") == "text" and c.get("text")]
         joined = "\n".join(parts).strip()
         if joined:
-            msgs.append(joined)
+            entries.append((m.get("id"), m.get("stop_reason"), joined))
+    msgs = [t for mid, stop, t in entries if is_reply(stop, t) or mid in asks]
     if key is not None:
         _turn_texts_cache["key"] = key
         _turn_texts_cache["ts"] = now

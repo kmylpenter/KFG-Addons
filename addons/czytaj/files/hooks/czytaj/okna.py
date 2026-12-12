@@ -60,7 +60,7 @@ def _short(text: str, limit: int = SUBTITLE_CHARS) -> str:
 
 
 def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
-    """Local HH:MM of the newest assistant entry with text in the transcript ("" when none in its
+    """Local HH:MM of the newest reply to Kamil ([_speak.is_reply]) in the transcript ("" when none in its
     tail) — when Claude last answered there (Kamil 2026-12-11: which window is fresh)."""
     import datetime
     import json
@@ -81,6 +81,11 @@ def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
         c = (o.get("message") or {}).get("content")
         if o.get("type") != "assistant" or not isinstance(c, list) \
                 or not any(isinstance(x, dict) and x.get("type") == "text" and x.get("text", "").strip() for x in c):
+            continue
+        # a reply to Kamil, not a note between tool calls — the same messages the queue holds (2026-12-12)
+        from _speak import is_reply
+        text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text").strip()
+        if not is_reply((o.get("message") or {}).get("stop_reason"), text):
             continue
         ts = o.get("timestamp") or ""
         try:
