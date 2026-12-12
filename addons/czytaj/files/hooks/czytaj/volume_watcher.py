@@ -854,11 +854,23 @@ def _press_okno(win_id: str) -> "tuple[int, bytes]":
     """/press?src=okna&w=@3: show that window, then read its newest reply (like the card's key=at n=1)."""
     import okna
     import _speak
-    if not okna.select(win_id):
-        _log("OKNA", "select failed", win_id)
-        return 204, b""
-    _speak._tmux_active_cache["t"] = 0.0   # the read must resolve the window just put on top
-    _log("OKNA", "selected", win_id)
+    # Faster (Kamil 2026-12-12, "szukam wiadomości" 5 s in the car): the window's transcript comes from
+    # the listed windows (no tmux probe) and the switch runs beside the read, not before it (~1 s each).
+    w = next((x for x in okna.windows_recent() if x["id"] == win_id), None)
+    t = _speak._transcript_for_project(w["path"]) if w else ""
+    if not t:   # unknown window: the old, sure way
+        if not okna.select(win_id):
+            _log("OKNA", "select failed", win_id)
+            return 204, b""
+        _speak._tmux_active_cache["t"] = 0.0   # the read must resolve the window just put on top
+        _log("OKNA", "selected", win_id)
+        return _press_stream("at", "termux", False, False, at=1)
+
+    def _switch():
+        ok = okna.select(win_id)
+        _log("OKNA", "selected" if ok else "select FAILED", win_id, "(beside the read)")
+    threading.Thread(target=_switch, daemon=True).start()
+    _speak._tmux_active_cache.update(t=time.monotonic(), v=t)   # the read resolves this window now
     return _press_stream("at", "termux", False, False, at=1)
 
 

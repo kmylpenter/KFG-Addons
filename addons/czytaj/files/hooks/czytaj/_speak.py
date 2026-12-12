@@ -1498,8 +1498,11 @@ def _resolve_active_transcript() -> str:
         return candidates[0]
 
 
-_turn_texts_cache = {"key": None, "ts": 0.0, "val": []}
-_TURN_TEXTS_TTL_S = 2.5   # match the tmux active-window cache; covers a rapid VolumeUp scrub burst
+_turn_texts_cache: dict = {}   # path → (key, val); one entry per window (Kamil 2026-12-12: a car tap on a
+                               # window re-parsed its whole transcript, ~1.4 s — the list had parsed it, but
+                               # the one-entry cache held only the last window). The key (mtime, size) makes
+                               # it exact: any write re-parses. Small: at most _TURN_TEXTS_MAX paths.
+_TURN_TEXTS_MAX = 12
 
 
 NOTE_KEEP_CHARS = 400   # a note before a tool call this long is still written to Kamil
@@ -1551,10 +1554,9 @@ def _turn_texts(transcript_path: str) -> list[str]:
         key = (path_real, st.st_mtime, st.st_size)   # any transcript change → new key → re-parse
     except OSError:
         key = None
-    now = time.monotonic()
-    if (key is not None and _turn_texts_cache["key"] == key
-            and now - _turn_texts_cache["ts"] < _TURN_TEXTS_TTL_S):
-        return _turn_texts_cache["val"]
+    hit = _turn_texts_cache.get(key[0]) if key is not None else None
+    if hit is not None and hit[0] == key:
+        return hit[1]
     try:
         with open(transcript_path, encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
@@ -1587,9 +1589,9 @@ def _turn_texts(transcript_path: str) -> list[str]:
                 entries.append((m.get("id"), "do_kamila", said))
     msgs = [t for mid, stop, t in entries if stop == "do_kamila" or is_reply(stop, t) or mid in asks]
     if key is not None:
-        _turn_texts_cache["key"] = key
-        _turn_texts_cache["ts"] = now
-        _turn_texts_cache["val"] = msgs
+        if len(_turn_texts_cache) >= _TURN_TEXTS_MAX and key[0] not in _turn_texts_cache:
+            _turn_texts_cache.pop(next(iter(_turn_texts_cache)))
+        _turn_texts_cache[key[0]] = (key, msgs)
     return msgs
 
 

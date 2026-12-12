@@ -145,9 +145,25 @@ def tmux(*args: str, timeout: float = 4) -> "tuple[int, str]":
     return 1, ""
 
 
+_last: dict = {"t": 0.0, "v": []}
+
+
 def windows() -> "list[dict]":
+    import time
     rc, out = tmux("list-windows", "-a", "-F", FMT)
-    return parse(out) if rc == 0 else []
+    v = parse(out) if rc == 0 else []
+    if v:
+        _last.update(t=time.monotonic(), v=v)
+    return v
+
+
+def windows_recent(max_age: float = 60.0) -> "list[dict]":
+    """The last listed windows when fresh enough (each tmux call from PRoot costs ~1 s), else live.
+    For a car tap on a window: its path is all that is needed, and windows rarely change."""
+    import time
+    if _last["v"] and time.monotonic() - _last["t"] < max_age:
+        return _last["v"]
+    return windows()
 
 
 def window_info(wins: "list[dict]") -> "dict[str, dict]":
