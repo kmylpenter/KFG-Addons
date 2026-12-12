@@ -1517,7 +1517,7 @@ check("sztab: one fetch per TTL, a failed fetch reads the last good copy, nothin
       str([(x[1], x[0]) for x in (_l1, _l2, _l3, _l4, _l5)]))
 _calls25 = []
 _o25w = (vw._sztab_items, vw._kb_stream_start, vw._czytaj_audio_playing, dict(vw._sztab), dict(vw._kbs))
-vw._sztab_items = lambda refresh=False: _it25
+vw._sztab_items = lambda refresh=False, src="sztab": _it25
 vw._czytaj_audio_playing = lambda: False
 def _start25(n, wait_new, target=None):
     _calls25.append((n, target(n)[0][:12])); return 77
@@ -1527,7 +1527,7 @@ try:
     _r25 = [vw._press_sztab("up"), vw._press_sztab("up"), vw._press_sztab("fwd"), vw._press_sztab("at", 3),
             vw._press_sztab("up"), vw._press_sztab("at", 50)]
     _down25 = vw._press_sztab("down")
-    vw._sztab_items = lambda refresh=False: []
+    vw._sztab_items = lambda refresh=False, src="sztab": []
     _empty25 = vw._press_sztab("up")
 finally:
     (vw._sztab_items, vw._kb_stream_start, vw._czytaj_audio_playing, _s25, _k25) = _o25w
@@ -1537,6 +1537,37 @@ check("sztab press: Vol+ next, previous back, at = that item, past the end = the
       and all(r[0] == 202 and json.loads(r[1])["stream"] == 77 for r in _r25)
       and json.loads(_r25[3][1])["preview"]["n"] == 3 and _calls25[2][1] == "Raport poran"
       and _down25[0] == 204 and _empty25[0] == 204, f"{_calls25} {[r[0] for r in _r25]}")
+
+# 25b. Source "Trener" (Kamil 2026-12-12): the MaratonKiller coach's answers, newest first --------------
+import trener as _tr
+_lst25b = _tr.items([("11.12 17:42", {"Pytanie": "Raport po **biegu**. Czy jutro?", "Odpowiedź": "Jutro *lekko*."},
+                      "Szczegóły: tętno."),
+                     ("09.12 21:51", {"Pytanie": "", "Odpowiedź": "Zmieniłem dzień."}, ""),
+                     ("08.12 20:00", {"Pytanie": "x", "Odpowiedź": ""}, "")])
+_li25b = _tr.listing(_lst25b, "fresh")
+check("trener: an item per answer, newest first; reads when, the question's start, the answer and the rest",
+      len(_lst25b) == 2 and _li25b["count"] == 2 and _li25b["items"][0]["title"].startswith("11.12 17:42 · Raport po biegu")
+      and "Jutro lekko." in _lst25b[0]["speak"] and "W całości. Szczegóły: tętno." in _lst25b[0]["speak"]
+      and "*" not in _lst25b[0]["speak"] and _tr.preview(_lst25b, 2)["text"].startswith("09.12 21:51 · Zmieniłem")
+      and _tr.preview(_lst25b, 1)["src"] == "trener", repr(_lst25b[0]["speak"][:120]))
+_d25b, _s25b = _tr.load()
+check("trener: the live MaratonKiller notes load (or say none)", _s25b in ("fresh", "none")
+      and (_s25b == "none" or isinstance(_d25b, list)), _s25b)
+_o25c = vw._sztab_items
+vw._sztab_items = lambda refresh=False, src="sztab": _lst25b if src == "trener" else []
+_ok25c = vw._kb_stream_start
+vw._kb_stream_start = lambda n, wait_new, target=None: 78
+_oa25c = vw._czytaj_audio_playing
+vw._czytaj_audio_playing = lambda: False
+try:
+    _r25c = vw._press_sztab("at", 1, "trener")
+    _e25c = vw._press_sztab("at", 1, "sztab")
+finally:
+    vw._sztab_items, vw._kb_stream_start, vw._czytaj_audio_playing = _o25c, _ok25c, _oa25c
+    vw._lists["trener"]["n"] = 0
+check("trener press: its own list and position, Sztab untouched",
+      _r25c[0] == 202 and json.loads(_r25c[1])["preview"]["src"] == "trener" and _e25c[0] == 204,
+      f"{_r25c[0]} {_e25c[0]}")
 
 # 26. Source "Okna" (Kamil 2026-12-11): the car lists the open Claude Code windows -----------------
 import okna as _okna

@@ -768,64 +768,73 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
 # with A/B/C) — see sztab.py. The keyboard asks with src=sztab; n counts FROM THE FIRST item (not back
 # from the newest), Vol+ / the car's "next" goes to the next one, "previous" (key=fwd) back. Same
 # stream machinery, same read-back cache (session dir "sztab", keyed by the spoken text).
-_sztab = {"n": 0, "items": [], "state": ""}
+# Source "Trener" (Kamil 2026-12-12): the MaratonKiller coach's answers, newest first — trener.py, the
+# same shape and the same handlers (src=trener).
+LIST_SOURCES = ("sztab", "trener")
+_lists = {src: {"n": 0, "items": [], "state": ""} for src in LIST_SOURCES}
+_sztab = _lists["sztab"]
 
 
-def _sztab_items(refresh: bool = False) -> "list[dict]":
-    import sztab
-    data, state = sztab.load(refresh=refresh)
-    lst = sztab.items(data)
-    _sztab.update(items=lst, state=state)
+def _src_mod(src: str):
+    import importlib
+    return importlib.import_module(src if src in LIST_SOURCES else "sztab")
+
+
+def _sztab_items(refresh: bool = False, src: str = "sztab") -> "list[dict]":
+    m = _src_mod(src)
+    data, state = m.load(refresh=refresh)
+    lst = m.items(data)
+    _lists[src].update(items=lst, state=state)
     return lst
 
 
-def _sztab_target(n: int, lst: "list[dict] | None" = None) -> "tuple[str, str, str]":
+def _sztab_target(n: int, lst: "list[dict] | None" = None, src: str = "sztab") -> "tuple[str, str, str]":
     """The stream gets the list it was pressed on: a refresh meanwhile does not shift the item."""
     from _speak import _readback_cache_path, _readback_cache_get
-    lst = _sztab["items"] if lst is None else lst
+    lst = _lists[src]["items"] if lst is None else lst
     if not lst:
         return "", "", ""
     text = lst[max(1, min(int(n), len(lst))) - 1]["speak"]
-    return text, _readback_cache_path("sztab", text), _readback_cache_get("sztab", text)
+    return text, _readback_cache_path(src, text), _readback_cache_get(src, text)
 
 
-def _sztab_preview(n: int, refresh: bool = False) -> dict:
-    import sztab
+def _sztab_preview(n: int, refresh: bool = False, src: str = "sztab") -> dict:
+    m = _src_mod(src)
     try:
-        lst = _sztab_items(refresh)
+        lst = _sztab_items(refresh, src)
     except Exception as e:
-        _log("SZTAB", "preview-error", repr(e))
+        _log("SZTAB", src, "preview-error", repr(e))
         lst = []
-    return sztab.preview(lst, n or max(1, _sztab["n"]), _sztab["state"])
+    return m.preview(lst, n or max(1, _lists[src]["n"]), _lists[src]["state"])
 
 
-def _press_sztab(key: str, at: int = 1) -> "tuple[int, bytes]":
-    """/press?src=sztab: key = at (item `at`, 1 = first) | up (next) | fwd (previous) | down (stop).
+def _press_sztab(key: str, at: int = 1, src: str = "sztab") -> "tuple[int, bytes]":
+    """/press?src=sztab|trener: key = at (item `at`, 1 = first) | up (next) | fwd (previous) | down (stop).
     200 cached wav (+ preview), 202 {stream, preview}, 204 nothing (empty list / Vol−)."""
     if key == "down":
         if _kb_cancel():
             _log("SZTAB", "stream cancelled (Vol−)")
         return 204, b""
-    lst = _sztab_items()
+    st = _lists[src]
+    lst = _sztab_items(src=src)
     if not lst:
-        _log("SZTAB", "press", key, "empty list, state=", _sztab["state"])
+        _log("SZTAB", src, "press", key, "empty list, state=", st["state"])
         return 204, b""
     if _czytaj_audio_playing():
         _stop_termux_audio()
-    cur = _sztab["n"]
+    cur = st["n"]
     n = at if key == "at" else (cur - 1 if key == "fwd" else cur + 1)
-    n = _sztab["n"] = max(1, min(int(n), len(lst)))
+    n = st["n"] = max(1, min(int(n), len(lst)))
     _kb_cancel()
-    import sztab
-    pv = sztab.preview(lst, n, _sztab["state"])
-    text, _save, wav = _sztab_target(n, lst)
+    pv = _src_mod(src).preview(lst, n, st["state"])
+    text, _save, wav = _sztab_target(n, lst, src)
     if wav:
         with open(wav, "rb") as f:
             data = f.read()
-        _log("SZTAB", "press", key, "n=", n, "HIT bytes=", len(data))
+        _log("SZTAB", src, "press", key, "n=", n, "HIT bytes=", len(data))
         return 200, data, pv
-    sid = _kb_stream_start(n, wait_new=False, target=lambda k: _sztab_target(k, lst))
-    _log("SZTAB", "press", key, "n=", n, "MISS → stream", sid, "len=", len(text))
+    sid = _kb_stream_start(n, wait_new=False, target=lambda k: _sztab_target(k, lst, src))
+    _log("SZTAB", src, "press", key, "n=", n, "MISS → stream", sid, "len=", len(text))
     return 202, json.dumps({"stream": sid, "preview": pv}).encode()
 
 
@@ -1023,21 +1032,21 @@ def _serve_bridge() -> None:
             ctype = "audio/wav"
             extra = {}
             try:
-                if u.path == "/press" and q.get("src") == "sztab":
-                    res = _press_sztab(q.get("key", ""), int(q["n"]) if q.get("n", "").isdigit() else 1)
+                if u.path == "/press" and q.get("src") in LIST_SOURCES:
+                    res = _press_sztab(q.get("key", ""), int(q["n"]) if q.get("n", "").isdigit() else 1, q["src"])
                     st, body = res[0], res[1]
                     if len(res) > 2 and res[2]:
                         extra["X-Czytaj-Preview"] = json.dumps(res[2])
                     if st == 202 and body:
                         ctype = "application/json"
-                elif u.path == "/preview" and q.get("src") == "sztab":
+                elif u.path == "/preview" and q.get("src") in LIST_SOURCES:
                     n = int(q["n"]) if q.get("n", "").isdigit() else 0
-                    st, body, ctype = 200, json.dumps(_sztab_preview(n, q.get("refresh") == "1")).encode(), \
+                    st, body, ctype = 200, json.dumps(_sztab_preview(n, q.get("refresh") == "1", q["src"])).encode(), \
                         "application/json"
-                elif u.path == "/list" and q.get("src") == "sztab":
-                    import sztab
-                    lst = _sztab_items(q.get("refresh") == "1")
-                    st, body, ctype = 200, json.dumps(sztab.listing(lst, _sztab["state"])).encode(), "application/json"
+                elif u.path == "/list" and q.get("src") in LIST_SOURCES:
+                    lst = _sztab_items(q.get("refresh") == "1", q["src"])
+                    st, body, ctype = 200, json.dumps(_src_mod(q["src"]).listing(lst, _lists[q["src"]]["state"])).encode(), \
+                        "application/json"
                 elif u.path == "/list" and q.get("src") == "okna":
                     st, body, ctype = 200, json.dumps(_okna_list()).encode(), "application/json"
                 elif u.path == "/press" and q.get("src") == "okna":
