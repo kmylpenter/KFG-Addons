@@ -72,20 +72,21 @@ def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
     except OSError:
         return ""
     for raw in reversed(lines):
-        if b'"assistant"' not in raw or b'"text"' not in raw:
+        if b'"assistant"' not in raw or (b'"text"' not in raw and b'do_kamila' not in raw):
             continue
         try:
             o = json.loads(raw)
         except ValueError:
             continue
         c = (o.get("message") or {}).get("content")
-        if o.get("type") != "assistant" or not isinstance(c, list) \
-                or not any(isinstance(x, dict) and x.get("type") == "text" and x.get("text", "").strip() for x in c):
+        if o.get("type") != "assistant" or not isinstance(c, list):
             continue
-        # a reply to Kamil, not a note between tool calls — the same messages the queue holds (2026-12-12)
-        from _speak import is_reply
+        # a reply to Kamil, not a note between tool calls — the same messages the queue holds (2026-12-12);
+        # a do_kamila.py message counts too (18:18 shown at 18:34 while the newest came mid-turn)
+        from _speak import is_reply, _do_kamila_text
         text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text").strip()
-        if not is_reply((o.get("message") or {}).get("stop_reason"), text):
+        if not (text and is_reply((o.get("message") or {}).get("stop_reason"), text)) \
+                and not any(_do_kamila_text(x) for x in c):
             continue
         ts = o.get("timestamp") or ""
         try:
