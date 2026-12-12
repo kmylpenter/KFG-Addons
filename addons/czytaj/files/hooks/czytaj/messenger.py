@@ -98,6 +98,18 @@ def head(text: str, limit: int = PREVIEW_CHARS) -> str:
     return t
 
 
+_URL = re.compile(r"https?://([^/\s]+)\S*")
+
+
+def _spoken(text: str) -> str:
+    """For the ear: a link becomes "link do strony <host>"; Messenger cuts long messages in its
+    notification at ~250 characters with "..." — say so, the rest is only in Messenger (2026-12-12)."""
+    t = _URL.sub(lambda m: "link do strony " + m.group(1).split(":")[0], text.strip())
+    if t.endswith(("...", "…")):
+        t = t.rstrip(".… ") + ". Dalszy ciąg tylko w Messengerze."
+    return t
+
+
 def items(data: list) -> "list[dict]":
     """One item per conversation: title "Name · 12:41 · the last message", read as who said what."""
     out = []
@@ -113,7 +125,7 @@ def items(data: list) -> "list[dict]":
             if who != prev:
                 mowa.append(f"{who}" + (f", {_hhmm(m.get('at', 0))}" if m.get("at") else "") + ":")
                 prev = who
-            mowa.append(m["text"].strip())
+            mowa.append(_spoken(m["text"]))
         out.append({"id": c["key"], "kind": "messenger",
                     "title": " · ".join(x for x in (c["title"], _hhmm(last.get("at", 0)), _clean(last["text"])) if x),
                     "speak": "\n".join(mowa), "opcje": []})

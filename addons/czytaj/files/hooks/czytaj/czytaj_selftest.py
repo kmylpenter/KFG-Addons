@@ -1588,6 +1588,7 @@ try:
         {"title": "bez klucza", "messages": [{"who": "x", "text": "y"}]}]}).encode())
     _l25m = _ms.items(_ms.load()[0])
     _st25m = _ms.status()
+    _sp25m = _ms._spoken("Wypełnijcie: https://leszek155-20155.mikrus.cloud/form/x 4-5 różnymi...")
 finally:
     if _env25m is None:
         os.environ.pop("CZYTAJ_MESSENGER_STORE", None)
@@ -1597,7 +1598,8 @@ finally:
 check("messenger: a snapshot keeps conversations with text and a key; an item says who wrote what",
       _k25m == 1 and len(_l25m) == 1 and _l25m[0]["id"] == "c1" and _l25m[0]["speak"].count("Ania,") == 1
       and _l25m[0]["speak"].endswith("Będziesz o 17?") and _l25m[0]["title"].startswith("Ania · ")
-      and _ms.listing(_l25m)["src"] == "messenger" and _st25m["seen"] == {"com.facebook.orca": 1765540860000},
+      and _ms.listing(_l25m)["src"] == "messenger" and _st25m["seen"] == {"com.facebook.orca": 1765540860000}
+      and _sp25m == "Wypełnijcie: link do strony leszek155-20155.mikrus.cloud 4-5 różnymi. Dalszy ciąg tylko w Messengerze.",
       repr(_l25m[:1]))
 
 # 26. Source "Okna" (Kamil 2026-12-11): the car lists the open Claude Code windows -----------------
