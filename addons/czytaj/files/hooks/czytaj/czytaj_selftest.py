@@ -1569,6 +1569,29 @@ check("trener press: its own list and position, Sztab untouched",
       _r25c[0] == 202 and json.loads(_r25c[1])["preview"]["src"] == "trener" and _e25c[0] == 204,
       f"{_r25c[0]} {_e25c[0]}")
 
+# 25c. Source "Messenger" (Kamil 2026-12-12): conversations from the keyboard's notification listener --
+import messenger as _ms
+_d25m = _tf.mkdtemp(prefix="czytaj-selftest-messenger-")
+_env25m = os.environ.get("CZYTAJ_MESSENGER_STORE")
+os.environ["CZYTAJ_MESSENGER_STORE"] = os.path.join(_d25m, "m.json")
+try:
+    _k25m = _ms.save(json.dumps({"conversations": [
+        {"key": "c1", "title": "Ania", "messages": [{"who": "Ania", "text": "Hej", "at": 1765540800000},
+                                                     {"who": "Ania", "text": "Będziesz o 17?", "at": 1765540860000}]},
+        {"key": "c2", "title": "Grupa", "messages": [{"who": "Tomek", "text": "  "}]},
+        {"title": "bez klucza", "messages": [{"who": "x", "text": "y"}]}]}).encode())
+    _l25m = _ms.items(_ms.load()[0])
+finally:
+    if _env25m is None:
+        os.environ.pop("CZYTAJ_MESSENGER_STORE", None)
+    else:
+        os.environ["CZYTAJ_MESSENGER_STORE"] = _env25m
+    _sh.rmtree(_d25m, ignore_errors=True)
+check("messenger: a snapshot keeps conversations with text and a key; an item says who wrote what",
+      _k25m == 1 and len(_l25m) == 1 and _l25m[0]["id"] == "c1" and _l25m[0]["speak"].count("Ania,") == 1
+      and _l25m[0]["speak"].endswith("Będziesz o 17?") and _l25m[0]["title"].startswith("Ania · ")
+      and _ms.listing(_l25m)["src"] == "messenger", repr(_l25m[:1]))
+
 # 26. Source "Okna" (Kamil 2026-12-11): the car lists the open Claude Code windows -----------------
 import okna as _okna
 _H26 = "/data/data/com.termux/files/home"

@@ -770,7 +770,7 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
 # stream machinery, same read-back cache (session dir "sztab", keyed by the spoken text).
 # Source "Trener" (Kamil 2026-12-12): the MaratonKiller coach's answers, newest first — trener.py, the
 # same shape and the same handlers (src=trener).
-LIST_SOURCES = ("sztab", "trener")
+LIST_SOURCES = ("sztab", "trener", "messenger")   # messenger: Kamil 2026-12-12, messenger.py
 _lists = {src: {"n": 0, "items": [], "state": ""} for src in LIST_SOURCES}
 _sztab = _lists["sztab"]
 
@@ -1091,6 +1091,26 @@ def _serve_bridge() -> None:
             self.end_headers()
             if body:
                 self.wfile.write(body)
+
+        def do_POST(self):
+            """POST /messenger: the keyboard's snapshot of Messenger conversations (messenger.py)."""
+            st = 404
+            try:
+                if urlparse(self.path).path == "/messenger":
+                    import messenger
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if 0 < n <= messenger.MAX_BODY:
+                        kept = messenger.save(self.rfile.read(n))
+                        _log("MESSENGER", "snapshot", kept, "conversations")
+                        st = 204
+                    else:
+                        st = 413
+            except Exception as e:
+                _log("MESSENGER", "post-error", repr(e)[:200])
+                st = 400
+            self.send_response(st)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def log_message(self, *a):   # keep czytaj.log clean
             pass
