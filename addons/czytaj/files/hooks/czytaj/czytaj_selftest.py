@@ -1645,6 +1645,16 @@ check("okna next window wraps around and goes back", _okna.next_id(_n26) == "@7"
       and _okna.next_id(_n26[:2]) == "@1" and _okna.next_id(_n26, -1) == "@1" and _okna.next_id([]) == "",
       _okna.next_id(_n26))
 check("okna select refuses anything but a tmux window id", not _okna.select("claude:1; rm") and not _okna.select(""))
+# 2026-12-13: /artifacts left open in a window ate the car dictation → close panels before typing
+_p27 = ("  ❯ ⧉ Karpacz — render Blender         index.html · private · 49m ago\n    ↓ 86 more\n"
+        "  x to dismiss · c to copy url · d to delete · p to pin · / to search\n"
+        "  · r to refresh · Enter to open · Ctrl+R to rename · Esc to close\n")
+_q27 = "  ❯ 1. Tak\n    2. Nie\n\n  Enter to select · ↑/↓ to navigate · Esc to cancel\n"
+_i27 = ("✻ Brewing… (12s · esc to interrupt)\n────\n❯ \n────\n  66% │ O5.5/1M │ HIGH │ KmylTation\n"
+        "  ⏵⏵ bypass permissions on · 1 shell · ⧉ index · ↓ to manage\n")
+check("okna sees a Claude Code panel or question over the input box, not a working/idle prompt",
+      _okna.panel_open(_p27) and _okna.panel_open(_q27) and not _okna.panel_open(_i27) and not _okna.panel_open(""),
+      (_okna.panel_open(_p27), _okna.panel_open(_q27), _okna.panel_open(_i27)))
 
 print()
 if FAILS:

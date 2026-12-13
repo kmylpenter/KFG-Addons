@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import subprocess
+import time
 
 from czytaj_paths import TERMUX_HOME, TERMUX_PREFIX
 
@@ -205,6 +207,37 @@ def active_id() -> str:
     return ""
 
 
+# A Claude Code panel or question open over the input box (its footer): typed text lands in the
+# panel — its letters are the panel's keys — and Enter acts there (Kamil 2026-12-13: /artifacts was
+# left open in KmylTation, the car dictation went into the list and never reached Claude, so no
+# "pracuje"). Lowercase "esc to interrupt" (Claude working) is NOT a panel and must not match.
+_PANEL_RE = re.compile(r"Esc to (close|cancel|go back|exit)|Enter to (open|select|confirm)|x to dismiss")
+
+
+def panel_open(screen: str) -> bool:
+    """True when the bottom of a pane shows a panel/question footer instead of the input box."""
+    tail = [ln for ln in screen.splitlines() if ln.strip()][-8:]
+    return any(_PANEL_RE.search(ln) for ln in tail)
+
+
+def _ready_for_text(wid: str) -> bool:
+    """Leave tmux copy mode and close a Claude Code panel in `wid` before typing into it, so the
+    text reaches the input box. One Esc per attempt, at most two; False = still not at the input."""
+    for _ in range(3):
+        rc, out = tmux("display", "-p", "-t", wid, "#{pane_in_mode}", ";", "capture-pane", "-p", "-t", wid)
+        if rc != 0:
+            return True   # can't look → type as before
+        mode, _, screen = out.partition("\n")
+        if mode.strip() == "1":
+            tmux("send-keys", "-t", wid, "-X", "cancel")
+        elif panel_open(screen):
+            tmux("send-keys", "-t", wid, "Escape")
+        else:
+            return True
+        time.sleep(0.4)
+    return False
+
+
 def send(text: str = "", enter: bool = False, win_id: str = "") -> "tuple[bool, str]":
     """Type `text` (literally) and/or press Enter in window `win_id` — the one on screen when the
     car dictation stopped (Kamil 2026-12-11: he switched windows while it was transcribed and the
@@ -214,8 +247,8 @@ def send(text: str = "", enter: bool = False, win_id: str = "") -> "tuple[bool, 
     w = w or next((x for x in wins if x["active"]), None)
     if not w:
         return False, ""
-    ok = True
-    if text:
+    ok = _ready_for_text(w["id"])
+    if ok and text:
         ok = tmux("send-keys", "-t", w["id"], "-l", text)[0] == 0
     if ok and enter:
         ok = tmux("send-keys", "-t", w["id"], "Enter")[0] == 0
