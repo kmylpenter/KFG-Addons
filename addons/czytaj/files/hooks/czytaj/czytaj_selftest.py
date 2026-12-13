@@ -1640,6 +1640,23 @@ _want26 = _dt26.datetime(2026, 12, 11, 8, 5, tzinfo=_dt26.timezone.utc).astimezo
 check("okna: the last reply time = the newest assistant TEXT entry, in local time",
       _okna.last_reply_time(_t26) == _want26 and _okna.last_reply_time(_t26 + ".none") == "",
       _okna.last_reply_time(_t26))
+# 2026-12-13: the car marks a window Kamil already answered (his prompt after the newest reply)
+check("okna: the user entry after the reply above is not Kamil's prompt? it is — answered",
+      _okna.last_reply(_t26) == (_want26, True), _okna.last_reply(_t26))
+_t26b = os.path.join(_d26, "t2.jsonl")
+with open(_t26b, "w") as _f26:
+    _f26.write(json.dumps({"type": "user", "timestamp": "2026-12-11T07:00:00Z", "message": {"content": "Zrób to."}}) + "\n")
+    _f26.write(json.dumps({"type": "assistant", "timestamp": "2026-12-11T08:05:00Z",
+                           "message": {"content": [{"type": "text", "text": "Gotowe."}]}}) + "\n")
+    for _u in ({"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+               {"type": "user", "isMeta": True, "message": {"content": "hook note"}},
+               {"type": "user", "message": {"content": "<command-name>/artifacts</command-name>"}},
+               {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}):
+        _f26.write(json.dumps(_u) + "\n")
+check("okna: tool results, hook notes, slash commands and interrupts are not an answer",
+      _okna.last_reply(_t26b) == (_want26, False), _okna.last_reply(_t26b))
+_l26c = _okna.listing(_w26[:1], {_w26[0]["id"]: {"head": "Ok.", "time": "14:32", "answered": True}})
+check("okna listing tags an answered window", "odpowiedziałeś" in _l26c["items"][0]["subtitle"], _l26c)
 _n26 = [{"id": "@1", "active": False}, {"id": "@4", "active": True}, {"id": "@7", "active": False}]
 check("okna next window wraps around and goes back", _okna.next_id(_n26) == "@7"
       and _okna.next_id(_n26[:2]) == "@1" and _okna.next_id(_n26, -1) == "@1" and _okna.next_id([]) == "",

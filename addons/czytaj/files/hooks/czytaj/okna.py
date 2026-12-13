@@ -64,6 +64,25 @@ def _short(text: str, limit: int = SUBTITLE_CHARS) -> str:
 def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
     """Local HH:MM of the newest reply to Kamil ([_speak.is_reply]) in the transcript ("" when none in its
     tail) — when Claude last answered there (Kamil 2026-12-11: which window is fresh)."""
+    return last_reply(transcript_path, tail_bytes)[0]
+
+
+def _kamil_prompt(o: dict) -> bool:
+    """A message Kamil sent (typed or dictated) — not a tool result, a hook's note, an interrupt or a
+    slash command's echo."""
+    if o.get("type") != "user" or o.get("isMeta"):
+        return False
+    c = (o.get("message") or {}).get("content")
+    texts = [c] if isinstance(c, str) else [x.get("text", "") for x in (c or [])
+                                             if isinstance(x, dict) and x.get("type") == "text"]
+    texts = [t.strip() for t in texts if t and t.strip()]
+    return bool(texts) and not any(t.startswith(("[Request interrupted", "<command-", "<local-command", "<task-notification"))
+                                   for t in texts)
+
+
+def last_reply(transcript_path: str, tail_bytes: int = 524288) -> "tuple[str, bool]":
+    """(HH:MM of the newest reply, whether Kamil already wrote back after it) — the car marks a window
+    he has answered (Kamil 2026-12-13: so he doesn't answer the same message twice)."""
     import datetime
     import json
     try:
@@ -72,8 +91,17 @@ def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
             f.seek(max(0, f.tell() - tail_bytes))
             lines = f.read().splitlines()
     except OSError:
-        return ""
+        return "", False
+    answered = False
     for raw in reversed(lines):
+        if not answered and re.search(rb'"type":\s*"user"', raw):
+            try:
+                u = json.loads(raw)
+            except ValueError:
+                u = {}
+            if u.get("type") == "user":
+                answered = _kamil_prompt(u)
+                continue
         if b'"assistant"' not in raw or (b'"text"' not in raw and b'do_kamila' not in raw):
             continue
         try:
@@ -94,9 +122,9 @@ def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
         try:
             t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
         except ValueError:
-            return ""
-        return t.astimezone().strftime("%H:%M")
-    return ""
+            return "", answered
+        return t.astimezone().strftime("%H:%M"), answered
+    return "", False
 
 
 def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
@@ -112,6 +140,8 @@ def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
             tags.append("na ekranie")
         if i.get("writing"):
             tags.append("Claude pisze")
+        if i.get("answered"):
+            tags.append("odpowiedziałeś")
         head = _short(i.get("head", ""))
         sub = " · ".join(tags)
         sub = f"{sub} — {head}" if sub and head else (sub or head or "brak odpowiedzi")
@@ -215,7 +245,7 @@ def window_info(wins: "list[dict]", busy: "dict[str, bool] | None" = None) -> "d
             turns = _turn_texts(t) if t else []
             info[w["id"]] = {"head": preview_head(turns[-1]) if turns else "",
                              "writing": busy.get(w["id"], False) or (bool(t) and claude_writing(t)),
-                             "time": last_reply_time(t) if t else ""}
+                             **dict(zip(("time", "answered"), last_reply(t) if t else ("", False)))}
         except Exception:
             info[w["id"]] = {}
     return info
