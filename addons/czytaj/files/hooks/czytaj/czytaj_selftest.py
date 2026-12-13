@@ -1655,6 +1655,20 @@ with open(_t26b, "w") as _f26:
         _f26.write(json.dumps(_u) + "\n")
 check("okna: tool results, hook notes, slash commands and interrupts are not an answer",
       _okna.last_reply(_t26b) == (_want26, False), _okna.last_reply(_t26b))
+_t26c = os.path.join(_d26, "t3.jsonl")
+with open(_t26c, "w") as _f26:
+    _f26.write(json.dumps({"type": "assistant", "timestamp": "2026-12-11T08:05:00Z",
+                           "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Gotowe."}]}}) + "\n")
+    _f26.write(json.dumps({"type": "user", "message": {"content": "Dodaj jeszcze to."}}) + "\n")
+    _f26.write(json.dumps({"type": "assistant", "timestamp": "2026-12-11T08:10:00Z",
+                           "message": {"stop_reason": "tool_use", "content": [{"type": "text", "text": "Kamil: robię to, " + "x" * 300}]}}) + "\n")
+_want26c = _dt26.datetime(2026, 12, 11, 8, 10, tzinfo=_dt26.timezone.utc).astimezone().strftime("%H:%M")
+check("okna: a message mid-turn while Claude works on his answer keeps 'answered'",
+      _okna.last_reply(_t26c) == (_want26c, True), _okna.last_reply(_t26c))
+with open(_t26c, "a") as _f26:
+    _f26.write(json.dumps({"type": "assistant", "timestamp": "2026-12-11T08:20:00Z",
+                           "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Zrobione."}]}}) + "\n")
+check("okna: the turn's final reply clears 'answered'", _okna.last_reply(_t26c)[1] is False, _okna.last_reply(_t26c))
 _l26c = _okna.listing(_w26[:1], {_w26[0]["id"]: {"head": "Ok.", "time": "14:32", "answered": True}})
 check("okna listing tags an answered window", "odpowiedziałeś" in _l26c["items"][0]["subtitle"], _l26c)
 _n26 = [{"id": "@1", "active": False}, {"id": "@4", "active": True}, {"id": "@7", "active": False}]

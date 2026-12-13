@@ -81,8 +81,10 @@ def _kamil_prompt(o: dict) -> bool:
 
 
 def last_reply(transcript_path: str, tail_bytes: int = 524288) -> "tuple[str, bool]":
-    """(HH:MM of the newest reply, whether Kamil already wrote back after it) — the car marks a window
-    he has answered (Kamil 2026-12-13: so he doesn't answer the same message twice)."""
+    """(HH:MM of the newest reply, whether Kamil already wrote back) — the car marks a window he has
+    answered (Kamil 2026-12-13: so he doesn't answer the same message twice). Answered = a prompt of
+    his after the last reply that ENDED a turn: a message mid-turn (a note, do_kamila) while Claude
+    works on his answer keeps the mark (it vanished as soon as "pracuje" came)."""
     import datetime
     import json
     try:
@@ -92,15 +94,20 @@ def last_reply(transcript_path: str, tail_bytes: int = 524288) -> "tuple[str, bo
             lines = f.read().splitlines()
     except OSError:
         return "", False
-    answered = False
+    from _speak import is_reply, _do_kamila_text
+    when = None        # the newest reply's time
+    answered = None    # decided by whichever comes first going back: his prompt or a turn's end
     for raw in reversed(lines):
-        if not answered and re.search(rb'"type":\s*"user"', raw):
+        if when is not None and answered is not None:
+            break
+        if answered is None and re.search(rb'"type":\s*"user"', raw):
             try:
                 u = json.loads(raw)
             except ValueError:
                 u = {}
             if u.get("type") == "user":
-                answered = _kamil_prompt(u)
+                if _kamil_prompt(u):
+                    answered = True
                 continue
         if b'"assistant"' not in raw or (b'"text"' not in raw and b'do_kamila' not in raw):
             continue
@@ -111,20 +118,19 @@ def last_reply(transcript_path: str, tail_bytes: int = 524288) -> "tuple[str, bo
         c = (o.get("message") or {}).get("content")
         if o.get("type") != "assistant" or not isinstance(c, list):
             continue
+        stop = (o.get("message") or {}).get("stop_reason")
         # a reply to Kamil, not a note between tool calls — the same messages the queue holds (2026-12-12);
         # a do_kamila.py message counts too (18:18 shown at 18:34 while the newest came mid-turn)
-        from _speak import is_reply, _do_kamila_text
         text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text").strip()
-        if not (text and is_reply((o.get("message") or {}).get("stop_reason"), text)) \
-                and not any(_do_kamila_text(x) for x in c):
-            continue
-        ts = o.get("timestamp") or ""
-        try:
-            t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        except ValueError:
-            return "", answered
-        return t.astimezone().strftime("%H:%M"), answered
-    return "", False
+        if answered is None and text and stop != "tool_use":
+            answered = False   # a turn ended after his last prompt
+        if when is None and ((text and is_reply(stop, text)) or any(_do_kamila_text(x) for x in c)):
+            ts = o.get("timestamp") or ""
+            try:
+                when = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().strftime("%H:%M")
+            except ValueError:
+                when = ""
+    return when or "", bool(answered)
 
 
 def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
