@@ -159,6 +159,41 @@ def windows() -> "list[dict]":
     return v
 
 
+# Claude Code's spinner line while it works — thinking, a tool, a hook, compacting, a handoff being
+# loaded (Kamil 2026-12-13: after his message the session handed over and loaded the new one, and the
+# car never showed "pracuje": the transcript stood still all that time, so it looked idle).
+_BUSY_RE = re.compile(r"esc to interrupt|^\s*\S \w+… \(\d+m? ?\d*s", re.I)   # hint, or "● Infusing… (3m 1s"
+_PANE_MARK = "@@czytaj-pane "
+
+
+def screen_busy(screen: str) -> bool:
+    """Claude is working in a pane: its spinner ("… esc to interrupt") is at the bottom."""
+    tail = [ln for ln in screen.splitlines() if ln.strip()][-12:]
+    return any(_BUSY_RE.search(ln) for ln in tail)
+
+
+def windows_busy() -> "tuple[list[dict], dict[str, bool]]":
+    """The windows and, for those listed last time, whether Claude works there by its screen — in ONE
+    tmux call (each costs ~1 s from PRoot): list-windows ; display mark ; capture-pane … A window gone
+    since breaks the chain → the plain listing, no screens (the transcript decides alone)."""
+    import time
+    args = ["list-windows", "-a", "-F", FMT]
+    for wid in [w["id"] for w in _last["v"]]:
+        args += [";", "display", "-p", "-t", wid, _PANE_MARK + wid, ";", "capture-pane", "-p", "-t", wid]
+    rc, out = tmux(*args)
+    if rc != 0:
+        return windows(), {}
+    head, *panes = out.split(_PANE_MARK)
+    v = parse(head)
+    if v:
+        _last.update(t=time.monotonic(), v=v)
+    busy = {}
+    for p in panes:
+        wid, _, screen = p.partition("\n")
+        busy[wid.strip()] = screen_busy(screen)
+    return v, busy
+
+
 def windows_recent(max_age: float = 60.0) -> "list[dict]":
     """The last listed windows when fresh enough (each tmux call from PRoot costs ~1 s), else live.
     For a car tap on a window: its path is all that is needed, and windows rarely change."""
@@ -168,8 +203,10 @@ def windows_recent(max_age: float = 60.0) -> "list[dict]":
     return windows()
 
 
-def window_info(wins: "list[dict]") -> "dict[str, dict]":
-    """The head of each window's newest reply and whether Claude is still writing there."""
+def window_info(wins: "list[dict]", busy: "dict[str, bool] | None" = None) -> "dict[str, dict]":
+    """The head of each window's newest reply and whether Claude is still writing there: its
+    transcript's turn not ended, or its screen showing the spinner ([busy], [windows_busy])."""
+    busy = busy or {}
     from _speak import _transcript_for_project, _turn_texts, claude_writing, preview_head
     info = {}
     for w in wins:
@@ -177,7 +214,7 @@ def window_info(wins: "list[dict]") -> "dict[str, dict]":
             t = _transcript_for_project(w["path"])
             turns = _turn_texts(t) if t else []
             info[w["id"]] = {"head": preview_head(turns[-1]) if turns else "",
-                             "writing": bool(t) and claude_writing(t),
+                             "writing": busy.get(w["id"], False) or (bool(t) and claude_writing(t)),
                              "time": last_reply_time(t) if t else ""}
         except Exception:
             info[w["id"]] = {}

@@ -844,8 +844,8 @@ def _press_sztab(key: str, at: int = 1, src: str = "sztab") -> "tuple[int, bytes
 
 def _okna_list() -> dict:
     import okna
-    wins = okna.windows()
-    out = okna.listing(wins, okna.window_info(wins))
+    wins, busy = okna.windows_busy()
+    out = okna.listing(wins, okna.window_info(wins, busy))
     _log("OKNA", "list", out["count"], "windows")
     return out
 

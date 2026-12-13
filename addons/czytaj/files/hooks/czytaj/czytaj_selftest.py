@@ -1655,6 +1655,30 @@ _i27 = ("✻ Brewing… (12s · esc to interrupt)\n────\n❯ \n───
 check("okna sees a Claude Code panel or question over the input box, not a working/idle prompt",
       _okna.panel_open(_p27) and _okna.panel_open(_q27) and not _okna.panel_open(_i27) and not _okna.panel_open(""),
       (_okna.panel_open(_p27), _okna.panel_open(_q27), _okna.panel_open(_i27)))
+# 2026-12-13: "pracuje" missing while a session handed over / loaded (transcript still) → the screen says it
+_b27 = ("     … +13 lines (3s)\n● Infusing… (3m 1s · ↓ 3.3k tokens)\n────\n❯ \n────\n  20% │ O5.5/1M │ HIGH │ KmylTation\n"
+        "  ⏵⏵ bypass permissions on · 2 shells · esc to interrupt · ↓ to mana…\n")
+_d27 = ("✻ Brewed for 2m 28s · done 12:24 PM · 1 shell still running\n────\n❯ \n────\n"
+        "  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage\n")
+check("okna sees Claude working on a window's screen (spinner or 'esc to interrupt'), not when done",
+      _okna.screen_busy(_b27) and _okna.screen_busy("● Infusing… (12s)\n") and not _okna.screen_busy(_d27)
+      and not _okna.screen_busy(""), (_okna.screen_busy(_b27), _okna.screen_busy(_d27)))
+_saved27 = (_okna.tmux, dict(_okna._last))
+_okna._last.update(t=0.0, v=[{"id": "@2"}, {"id": "@4"}])
+_seen27 = []
+def _fake_tmux27(*a, **k):
+    _seen27.append(a)
+    return 0, (_out26 + _okna._PANE_MARK + "@2\n" + _b27 + _okna._PANE_MARK + "@4\n" + _d27)
+_okna.tmux = _fake_tmux27
+try:
+    _w27, _busy27 = _okna.windows_busy()
+finally:
+    _okna.tmux = _saved27[0]; _okna._last.clear(); _okna._last.update(_saved27[1])
+check("okna lists windows and their screens in ONE tmux call",
+      len(_seen27) == 1 and _busy27 == {"@2": True, "@4": False} and [w["id"] for w in _w27] == [w["id"] for w in _w26],
+      (len(_seen27), _busy27))
+_i27b = _okna.window_info([{"id": "@9", "path": "/nonexistent-czytaj-test"}], {"@9": True})
+check("okna: a busy screen makes the window 'Claude pisze' even with no transcript", _i27b["@9"].get("writing") is True, _i27b)
 
 print()
 if FAILS:
