@@ -144,9 +144,11 @@ def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
         tags = [i["time"]] if i.get("time") else []
         if w["active"]:
             tags.append("na ekranie")
-        if i.get("writing"):
+        if i.get("asking"):
+            tags.append("czeka na Ciebie")   # a question open, not writing (2026-12-15)
+        elif i.get("writing"):
             tags.append("Claude pisze")
-        if i.get("answered"):
+        if i.get("answered") and not i.get("asking"):
             tags.append("odpowiedziałeś")
         head = _short(i.get("head", ""))
         sub = " · ".join(tags)
@@ -243,7 +245,7 @@ def window_info(wins: "list[dict]", busy: "dict[str, bool] | None" = None) -> "d
     """The head of each window's newest reply and whether Claude is still writing there: its
     transcript's turn not ended, or its screen showing the spinner ([busy], [windows_busy])."""
     busy = busy or {}
-    from _speak import _transcript_for_project, _turn_texts, claude_writing, preview_head
+    from _speak import _transcript_for_project, _turn_texts, claude_asking, claude_writing, preview_head
     info = {}
     for w in wins:
         try:
@@ -252,9 +254,25 @@ def window_info(wins: "list[dict]", busy: "dict[str, bool] | None" = None) -> "d
             info[w["id"]] = {"head": preview_head(turns[-1]) if turns else "",
                              "writing": busy.get(w["id"], False) or (bool(t) and claude_writing(t)),
                              **dict(zip(("time", "answered"), last_reply(t) if t else ("", False)))}
+            ask = claude_asking(t) if t else None
+            if ask is not None:
+                # Claude waits for Kamil (2026-12-15): not "writing"; the question is the head, its time
+                # the reply time — a new time is what turns the window green in the car and the panel
+                info[w["id"]].update(asking=True, writing=False,
+                                     head=preview_head(ask["question"]) or info[w["id"]]["head"],
+                                     time=_hhmm(ask["ts"]) or info[w["id"]].get("time", ""))
         except Exception:
             info[w["id"]] = {}
     return info
+
+
+def _hhmm(ts: str) -> str:
+    """An ISO timestamp from the transcript → local "HH:MM" ("" when unreadable)."""
+    import datetime
+    try:
+        return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().strftime("%H:%M")
+    except (ValueError, AttributeError):
+        return ""
 
 
 def select(win_id: str) -> bool:

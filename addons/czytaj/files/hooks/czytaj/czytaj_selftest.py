@@ -1711,6 +1711,35 @@ check("okna lists windows and their screens in ONE tmux call",
 _i27b = _okna.window_info([{"id": "@9", "path": "/nonexistent-czytaj-test"}], {"@9": True})
 check("okna: a busy screen makes the window 'Claude pisze' even with no transcript", _i27b["@9"].get("writing") is True, _i27b)
 
+# 28: a question open (AskUserQuestion, Kamil 2026-12-15) is "czeka na Ciebie", not "Claude pisze"
+import json as _j28, tempfile as _tf28, os as _os28
+_d28 = _tf28.mkdtemp(prefix="czytaj-ask-")
+def _tr28(name, entries):
+    p = _os28.path.join(_d28, name)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("\n".join(_j28.dumps(e) for e in entries) + "\n")
+    return p
+_ask28 = {"type": "assistant", "timestamp": "2026-12-15T12:20:00Z", "message": {"stop_reason": "tool_use", "content": [
+    {"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": [{"question": "Który dźwięk?"}]}}]}}
+_p28a = _tr28("asking.jsonl", [{"type": "user", "message": {"content": "zrób ton"}}, _ask28,
+                               {"type": "system", "content": "hook"}])
+_p28b = _tr28("answered.jsonl", [_ask28, {"type": "user", "message": {"content": [{"type": "tool_result", "content": "Krótki ton"}]}}])
+_p28c = _tr28("other.jsonl", [{"type": "assistant", "message": {"stop_reason": "tool_use", "content": [
+    {"type": "tool_use", "name": "Bash", "input": {}}]}}])
+from _speak import claude_asking as _ca28
+_r28 = _ca28(_p28a)
+check("czytaj sees an open question (AskUserQuestion) and its text; answered or another tool is not one",
+      _r28 is not None and _r28["question"] == "Który dźwięk?" and _ca28(_p28b) is None and _ca28(_p28c) is None,
+      (_r28, _ca28(_p28b), _ca28(_p28c)))
+_l28 = _okna.listing([{"id": "@3", "name": "UtilityHub", "active": True}],
+                     {"@3": {"head": "Który dźwięk?", "time": "13:20", "asking": True, "writing": False, "answered": True}})
+_s28 = _l28["items"][0]["subtitle"]
+check("okna tags an open question 'czeka na Ciebie' — not 'Claude pisze', not 'odpowiedziałeś'",
+      "czeka na Ciebie" in _s28 and "Claude pisze" not in _s28 and "odpowiedziałeś" not in _s28
+      and _s28.startswith("13:20") and _s28.endswith("Który dźwięk?"), _s28)
+check("okna: an ISO time → local HH:MM, junk → ''", len(_okna._hhmm("2026-12-15T12:20:00Z")) == 5 and _okna._hhmm("x") == "",
+      _okna._hhmm("2026-12-15T12:20:00Z"))
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")

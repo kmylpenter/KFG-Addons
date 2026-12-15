@@ -1921,6 +1921,42 @@ def claude_writing(path: str = "", now: "float | None" = None) -> bool:
     return False
 
 
+def claude_asking(path: str = "") -> "dict | None":
+    """Claude waits for Kamil's answer to a question (AskUserQuestion) in this window: its newest
+    assistant entry asks and no tool result came after it (Kamil 2026-12-15: the car and the phone
+    panel showed "pracuje" while Claude sat waiting for him — the turn never ended, so it looked like
+    writing). → {"question": the first question's text, "ts": its timestamp}; None = not asking.
+    No staleness: a question stays open until he answers, however long."""
+    path = path or _resolve_active_transcript()
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 262144))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except (OSError, TypeError):
+        return None
+    for line in reversed(tail):
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        kind = m.get("type")
+        if kind == "user":
+            if m.get("isMeta"):
+                continue
+            return None   # his prompt or a tool result came after: nothing open
+        if kind != "assistant":
+            continue      # system / attachment / snapshot entries don't close a question
+        c = (m.get("message") or {}).get("content")
+        for x in c if isinstance(c, list) else []:
+            if isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") == "AskUserQuestion":
+                qs = (x.get("input") or {}).get("questions") or []
+                q = qs[0].get("question", "") if qs and isinstance(qs[0], dict) else ""
+                return {"question": str(q), "ts": m.get("timestamp") or ""}
+        return None
+    return None
+
+
 def turn_has_text(path: str = "") -> bool:
     """Claude already wrote a message in the current turn (since the last prompt) — one sent before
     a tool call while the turn goes on (Kamil 2026-12-08: Vol+ waited for the turn to end instead of
