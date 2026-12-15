@@ -70,7 +70,8 @@ def last_reply_time(transcript_path: str, tail_bytes: int = 524288) -> str:
 def _kamil_prompt(o: dict) -> bool:
     """A message Kamil sent (typed or dictated) — not a tool result, a hook's note, an interrupt or a
     slash command's echo."""
-    if o.get("type") != "user" or o.get("isMeta"):
+    from _speak import not_a_prompt
+    if o.get("type") != "user" or not_a_prompt(o):   # a compaction summary is not his answer
         return False
     c = (o.get("message") or {}).get("content")
     texts = [c] if isinstance(c, str) else [x.get("text", "") for x in (c or [])

@@ -1761,6 +1761,25 @@ check("limit: no cache → 'brak danych'; 100% → spill-over mark, no projectio
       (_n29, _f29))
 check("limit: a missing / broken file does not throw", _lim29.read("/nonexistent/x.json")["ok"] is False)
 
+# 30: an idle session compacted on its own ("Compacted while idle", Kamil 2026-12-15) is not working and
+# not answered — the compaction summary is written as a user entry
+_rep30 = {"type": "assistant", "timestamp": "2026-12-15T18:32:00Z", "message": {"stop_reason": "end_turn",
+          "content": [{"type": "text", "text": "Poprawka budowania jest w gicie, wypchnięta."}]}}
+_cmp30 = [{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"},
+          {"type": "user", "isCompactSummary": True, "isVisibleInTranscriptOnly": True,
+           "message": {"content": "This session is being continued from a previous conversation."}},
+          {"type": "system", "subtype": "informational", "content": "Compacted while idle"},
+          {"type": "mode", "mode": "normal"}]
+_p30 = _tr28("idle-compact.jsonl", [{"type": "user", "message": {"content": "zbuduj"}}, _rep30] + _cmp30)
+_p30w = _tr28("midturn-compact.jsonl", [{"type": "user", "message": {"content": "zbuduj"}},
+    {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Bash", "input": {}}]}}]
+    + _cmp30[:2])
+_lr30 = _okna.last_reply(_p30)
+check("idle compaction: not 'Claude pisze', not 'odpowiedziałeś', the reply's time stays; mid-turn still works",
+      not _sp22.claude_writing(_p30) and _lr30[1] is False and len(_lr30[0]) == 5 and _sp22.claude_writing(_p30w)
+      and _ca28(_p30) is None and _sp22.turn_has_text(_p30),
+      (_sp22.claude_writing(_p30), _lr30, _sp22.claude_writing(_p30w), _sp22.turn_has_text(_p30)))
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")

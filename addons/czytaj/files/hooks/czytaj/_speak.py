@@ -1887,6 +1887,13 @@ def readback_preview(n: int = 1) -> dict:
 WRITING_STALE_S = 600.0   # a transcript untouched this long is not "being written" (crash, Esc)
 
 
+def not_a_prompt(m: dict) -> bool:
+    """A user entry nobody typed: a hook's note (isMeta) or a compaction's summary (Kamil 2026-12-15:
+    Claude Code now compacts an idle session on its own, "Compacted while idle"; the summary is
+    written as a user message, so a window long done showed "Claude pisze" and "odpowiedziałeś")."""
+    return bool(m.get("isMeta") or m.get("isCompactSummary") or m.get("isVisibleInTranscriptOnly"))
+
+
 def claude_writing(path: str = "", now: "float | None" = None) -> bool:
     """True iff Claude is still working in this window: the newest prompt / tool step has no
     final answer yet (Kamil 2026-12-06 — Vol+ while the reply was still streaming read the
@@ -1912,7 +1919,7 @@ def claude_writing(path: str = "", now: "float | None" = None) -> bool:
         if kind == "assistant":
             return m.get("message", {}).get("stop_reason") not in ("end_turn", "max_tokens", "stop_sequence")
         if kind == "user":
-            if m.get("isMeta"):
+            if not_a_prompt(m):
                 continue
             c = m.get("message", {}).get("content")
             texts = [c] if isinstance(c, str) else [x.get("text", "") for x in (c or [])
@@ -1942,7 +1949,7 @@ def claude_asking(path: str = "") -> "dict | None":
             continue
         kind = m.get("type")
         if kind == "user":
-            if m.get("isMeta"):
+            if not_a_prompt(m):
                 continue
             return None   # his prompt or a tool result came after: nothing open
         if kind != "assistant":
@@ -1986,7 +1993,7 @@ def turn_has_text(path: str = "") -> bool:
                 if any(isinstance(x, dict) and x.get("type") == "text" and x.get("text", "").strip()
                        for x in (c if isinstance(c, list) else [])):
                     return True
-            elif kind == "user" and not m.get("isMeta"):
+            elif kind == "user" and not not_a_prompt(m):
                 if isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
                     continue
                 return False   # the prompt that started this turn
