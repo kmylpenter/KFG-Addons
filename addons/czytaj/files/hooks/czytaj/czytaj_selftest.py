@@ -1740,6 +1740,27 @@ check("okna tags an open question 'czeka na Ciebie' — not 'Claude pisze', not 
 check("okna: an ISO time → local HH:MM, junk → ''", len(_okna._hhmm("2026-12-15T12:20:00Z")) == 5 and _okna._hhmm("x") == "",
       _okna._hhmm("2026-12-15T12:20:00Z"))
 
+# 29: the weekly limit in words for the panel / car (limit.py, Kamil 2026-12-15)
+import limit as _lim29
+_c29 = {"seven_day": {"used_pct": 56, "resets_at_epoch": 1000 + 47 * 3600 + 25 * 60}, "fetched_at_epoch": 900,
+        "pace": {"used_hwm": 57.0, "projection_pct": 79.4, "status": "LOW"},
+        "model_scoped": [{"display_name": "Fable", "used_pct": 10, "used_hwm": 10.0, "projection_pct": 13.9, "status": "LOW"}]}
+_r29 = _lim29.summary(_c29, now=1000)
+check("limit: 7d used (HWM) → projection, reset in words, the model bucket",
+      _r29["title"] == "Limit tygodnia 57% → 79%" and _r29["sub"] == "reset za 1 d 23 h · Fable 10% → 14%"
+      and _r29["status"] == "LOW" and not _r29["old"], _r29)
+_o29 = _lim29.summary(_c29, now=900 + 3 * 3600)
+_x29 = _lim29.summary(_c29, now=1000 + 48 * 3600)
+check("limit: old data says its age; a week rolled over drops the projection",
+      "dane sprzed 3 h" in _o29["sub"] and _x29["arrow"] == "→ ?" and "nowy tydzień" in _x29["sub"], (_o29, _x29))
+_n29 = _lim29.summary(None, now=1000)
+_f29 = _lim29.summary({"seven_day": {"used_pct": 100}, "pace": {"status": "OK"}, "extra_usage": {"is_enabled": True}}, now=1)
+check("limit: no cache → 'brak danych'; 100% → spill-over mark, no projection",
+      not _n29["ok"] and "brak danych" in _n29["title"] and _f29["short"] == "100% ⚡ extra" and _f29["status"] == "OVER"
+      and _f29["sub"] == "",
+      (_n29, _f29))
+check("limit: a missing / broken file does not throw", _lim29.read("/nonexistent/x.json")["ok"] is False)
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")

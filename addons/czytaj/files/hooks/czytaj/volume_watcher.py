@@ -1079,6 +1079,9 @@ def _serve_bridge() -> None:
                 elif u.path == "/messenger/status":
                     import messenger
                     st, body, ctype = 200, json.dumps(messenger.status()).encode(), "application/json"
+                elif u.path == "/limit":   # the weekly limit for the lock-screen panel / car (limit.py)
+                    import limit
+                    st, body, ctype = 200, json.dumps(limit.read()).encode(), "application/json"
                 elif u.path == "/okno":
                     st, body, ctype = 200, json.dumps(_okno_step(q)).encode(), "application/json"
                 elif u.path == "/send":
