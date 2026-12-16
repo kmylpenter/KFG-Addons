@@ -1084,6 +1084,11 @@ def _serve_bridge() -> None:
                     st, body, ctype = 200, json.dumps(limit.read()).encode(), "application/json"
                 elif u.path == "/okno":
                     st, body, ctype = 200, json.dumps(_okno_step(q)).encode(), "application/json"
+                elif u.path == "/send" and q.get("src") == "trener":   # Nagraj with Trener picked (2026-12-16)
+                    import trener
+                    res = trener.ask(q.get("text", ""))
+                    _log("TRENER", "ask", res.get("how"), "ok" if res.get("ok") else "FAILED", "chars=", len(q.get("text", "")))
+                    st, body, ctype = 200, json.dumps(res).encode(), "application/json"
                 elif u.path == "/send":
                     st, body, ctype = 200, json.dumps(_send(q)).encode(), "application/json"
                 elif u.path == "/press":

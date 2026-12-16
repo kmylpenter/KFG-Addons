@@ -1780,6 +1780,43 @@ check("idle compaction: not 'Claude pisze', not 'odpowiedziałeś', the reply's 
       and _ca28(_p30) is None and _sp22.turn_has_text(_p30),
       (_sp22.claude_writing(_p30), _lr30, _sp22.claude_writing(_p30w), _sp22.turn_has_text(_p30)))
 
+# 31: Nagraj with Trener picked asks the coach (Kamil 2026-12-16) — through MaratonKiller's own
+# "Zapytaj trenera" (POST /trener/teraz, a 303 back with msg / err), busy → its queue, down → the file
+import http.server as _hs31, threading as _th31, urllib.parse as _up31
+_got31 = []
+_mode31 = {"m": "ok"}
+class _H31(_hs31.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        q = _up31.parse_qs(self.rfile.read(n).decode())["q"][0]
+        _got31.append((self.path, q))
+        m = _mode31["m"]
+        if self.path == "/trener/teraz" and m == "busy":
+            loc = "/trener?msg=" + _up31.quote("Trener już pracuje — odśwież za chwilę")
+        elif self.path == "/trener/teraz" and m == "nomodel":
+            loc = "/trener?err=" + _up31.quote("serwer nie widzi polecenia `claude` — trener odpowie o 21:00")
+        elif self.path == "/trener/pytanie":
+            loc = "/trener?msg=" + _up31.quote("Pytanie zapisane — trener odpowie dziś o 21:00")
+        else:
+            loc = "/trener?msg=" + _up31.quote("Trener myśli — odpowiedź pojawi się tutaj za kilka minut")
+        self.send_response(303); self.send_header("Location", loc); self.send_header("Content-Length", "0"); self.end_headers()
+_srv31 = _hs31.HTTPServer(("127.0.0.1", 0), _H31)
+_th31.Thread(target=_srv31.serve_forever, daemon=True).start()
+_p31 = _srv31.server_address[1]
+_a31 = _tr.ask("  Raport po biegu:\n10 km, łydka OK  ", port=_p31)
+_mode31["m"] = "busy"; _b31 = _tr.ask("drugie", port=_p31)
+_mode31["m"] = "nomodel"; _c31 = _tr.ask("trzecie", port=_p31)
+_srv31.shutdown(); _srv31.server_close()
+_file31 = []
+_d31 = _tr.ask("czwarte", port=_p31, timeout=2, queue=_file31.append)
+check("trener.ask: sent like the app's button; busy → its queue; no model → saved, says when; down → the file",
+      _a31["ok"] and _a31["how"] == "teraz" and _got31[0] == ("/trener/teraz", "Raport po biegu: 10 km, łydka OK")
+      and _b31["ok"] and _b31["how"] == "kolejka" and _got31[1:3] == [("/trener/teraz", "drugie"), ("/trener/pytanie", "drugie")]
+      and _c31["ok"] and "21:00" in _c31["msg"] and _d31["ok"] and _d31["how"] == "plik" and _file31 == ["czwarte"]
+      and not _tr.ask("   ", port=_p31)["ok"],
+      (_a31, _b31, _c31, _d31, _got31, _file31))
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")
