@@ -134,6 +134,117 @@ def last_reply(transcript_path: str, tail_bytes: int = 524288) -> "tuple[str, bo
     return when or "", bool(answered)
 
 
+# ── Not heard yet (Kamil 2026-12-18) ──────────────────────────────────────────────────────────────
+# Claude often writes to him several times before he answers (an alarm wakes it, a background task
+# ends): KmylTation wrote at 9:20, 10:50, 11:35 and 11:41 with no prompt of his between. A pick read
+# only the newest, so 10:50 and 11:35 were never heard. A pick now reads every message since his last
+# prompt that he has not heard from a pick before, oldest first; the list shows how many.
+HEARD_FILE = os.path.expanduser("~/.claude/czytaj-heard.json")
+UNHEARD_MAX = 5   # a long night of alarms is not read back whole: the newest five
+
+
+def replies_since_prompt(transcript_path: str, tail_bytes: int = 524288) -> int:
+    """How many messages to Kamil ([_speak.is_reply] / do_kamila) came after his last prompt."""
+    import json
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - tail_bytes))
+            lines = f.read().splitlines()
+    except OSError:
+        return 0
+    from _speak import is_reply, _do_kamila_text
+    n = 0
+    for raw in reversed(lines):
+        if re.search(rb'"type":\s*"user"', raw):
+            try:
+                u = json.loads(raw)
+            except ValueError:
+                continue
+            if _kamil_prompt(u):
+                break
+            continue
+        if b'"assistant"' not in raw:
+            continue
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        c = (o.get("message") or {}).get("content")
+        if o.get("type") != "assistant" or not isinstance(c, list):
+            continue
+        text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text").strip()
+        if text and is_reply((o.get("message") or {}).get("stop_reason"), text):
+            n += 1
+        n += sum(1 for x in c if _do_kamila_text(x))
+    return n
+
+
+def _heard() -> dict:
+    import json
+    try:
+        with open(HEARD_FILE) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def unheard_count(since_prompt: int, total: int, heard: "int | None") -> int:
+    """Messages to read on a pick: those since his last prompt, minus what a pick already read
+    ([heard] = how many messages the transcript had then; None = never picked)."""
+    n = since_prompt if heard is None else min(since_prompt, max(0, total - heard))
+    return max(0, min(n, UNHEARD_MAX))
+
+
+def unheard(transcript_path: str, turns: "list[str]") -> int:
+    if not transcript_path or not turns:
+        return 0
+    return unheard_count(replies_since_prompt(transcript_path), len(turns),
+                         _heard().get(os.path.basename(transcript_path)))
+
+
+def mark_heard(transcript_path: str, total: int) -> None:
+    import json
+    d = _heard()
+    d[os.path.basename(transcript_path)] = total
+    if len(d) > 50:   # old sessions out
+        d = dict(list(d.items())[-50:])
+    tmp = HEARD_FILE + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, HEARD_FILE)
+    except OSError:
+        pass
+
+
+_COUNT_WORDS = {2: "Dwie nowe wiadomości", 3: "Trzy nowe wiadomości", 4: "Cztery nowe wiadomości",
+                5: "Pięć nowych wiadomości"}
+
+
+def several_text(raws: "list[str]") -> str:
+    """The messages read on one pick, oldest first: "Trzy nowe wiadomości. … Kolejna. …"."""
+    from _speak import strip_markdown, _truncate_to_sentence, SPEAK_MAX_CHARS
+    parts = [_truncate_to_sentence(strip_markdown(r), SPEAK_MAX_CHARS) for r in raws]
+    parts = [p.strip() for p in parts if any(ch.isalnum() for ch in p)]
+    if len(parts) < 2:
+        return parts[0] if parts else ""
+    head = _COUNT_WORDS.get(len(parts), f"{len(parts)} nowych wiadomości")
+    return head + ". " + " Kolejna. ".join(p if p.endswith((".", "!", "?", "…")) else p + "." for p in parts)
+
+
+def several_target(transcript_path: str, k: int):
+    """A stream target ([volume_watcher._kb_stream_start]) reading the last [k] messages together."""
+    from _speak import _turn_texts, _readback_cache_path, _readback_cache_get
+    raws = _turn_texts(transcript_path)[-k:]
+    text = several_text(raws)
+    session = os.path.basename(transcript_path)
+    key = "\n\n".join(raws) + "\n#several"
+    return lambda _n: (text, _readback_cache_path(session, key), _readback_cache_get(session, key)) if text \
+        else ("", "", "")
+
+
 def listing(wins: "list[dict]", info: "dict[str, dict] | None" = None) -> dict:
     """Rows for the car: title = the project, subtitle = the time of its last reply, on screen /
     writing, and the head of that reply. `info[id]` = {"head": str, "writing": bool, "time": "HH:MM"}
@@ -252,7 +363,8 @@ def window_info(wins: "list[dict]", busy: "dict[str, bool] | None" = None) -> "d
         try:
             t = _transcript_for_project(w["path"])
             turns = _turn_texts(t) if t else []
-            info[w["id"]] = {"head": preview_head(turns[-1]) if turns else "",
+            k = unheard(t, turns)
+            info[w["id"]] = {"head": (f"({k} nowe) " if k > 1 else "") + (preview_head(turns[-1]) if turns else ""),
                              "writing": busy.get(w["id"], False) or (bool(t) and claude_writing(t)),
                              **dict(zip(("time", "answered"), last_reply(t) if t else ("", False)))}
             ask = claude_asking(t) if t else None

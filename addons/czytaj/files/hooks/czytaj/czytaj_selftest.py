@@ -1817,6 +1817,31 @@ check("trener.ask: sent like the app's button; busy → its queue; no model → 
       and not _tr.ask("   ", port=_p31)["ok"],
       (_a31, _b31, _c31, _d31, _got31, _file31))
 
+# 32. Not heard yet (Kamil 2026-12-18): a pick reads every message since his prompt not picked before --
+import tempfile as _tf32
+_t32 = os.path.join(_tf32.mkdtemp(), "t.jsonl")
+def _a32(text, stop="end_turn"):
+    return json.dumps({"type": "assistant", "timestamp": "2026-12-18T09:00:00Z",
+                       "message": {"stop_reason": stop, "content": [{"type": "text", "text": text}]}}) + "\n"
+with open(_t32, "w") as _f32:
+    _f32.write(_a32("Stara odpowiedź."))
+    _f32.write(json.dumps({"type": "user", "timestamp": "2026-12-18T09:01:00Z",
+                           "message": {"content": [{"type": "text", "text": "Zrób to."}]}}) + "\n")
+    _f32.write(_a32("Krótka notka.", "tool_use"))
+    _f32.write(_a32("Pierwsza."))
+    _f32.write(_a32("Druga."))
+    _f32.write(_a32("Trzecia"))
+check("okna: replies since his last prompt (notes between tool calls left out)",
+      _okna.replies_since_prompt(_t32) == 3, _okna.replies_since_prompt(_t32))
+check("okna: unheard = since his prompt, minus what a pick read; capped",
+      _okna.unheard_count(3, 10, None) == 3 and _okna.unheard_count(3, 10, 9) == 1
+      and _okna.unheard_count(3, 10, 10) == 0 and _okna.unheard_count(9, 20, None) == _okna.UNHEARD_MAX
+      and _okna.unheard_count(0, 10, None) == 0)
+_s32 = _okna.several_text(["Pierwsza.", "**Druga**", "Trzecia"])
+check("okna: several messages read as one, oldest first, counted",
+      _s32 == "Trzy nowe wiadomości. Pierwsza. Kolejna. Druga. Kolejna. Trzecia."
+      and _okna.several_text(["Jedna."]) == "Jedna.", _s32)
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")

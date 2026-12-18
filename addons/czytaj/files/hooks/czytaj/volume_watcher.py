@@ -719,7 +719,8 @@ def _reply_pending() -> bool:
     return claude_writing() and not turn_has_text()
 
 
-def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 1) -> "tuple[int, bytes]":
+def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 1,
+                  target=None) -> "tuple[int, bytes]":
     """/press from a keyboard that plays every read itself (stream=1). Termux never plays.
     A 202 carries `preview` (readback_preview): the keyboard's card shows what is on its way; a 200
     (cached wav) returns it as a third item, sent as the X-Czytaj-Preview header."""
@@ -752,13 +753,13 @@ def _press_stream(key: str, fg: str, app_playing: bool, paused: bool, at: int = 
         _log("VOLKEY", "bridge read-back: Claude still writing → stream", sid, "waits for the new message")
         return 202, json.dumps({"stream": sid, "waiting": True, "preview": _preview(1)}).encode()
     _kb_cancel()
-    wav = readback_cached_wav(n)
+    wav = target(n)[2] if target else readback_cached_wav(n)   # target: several messages at once (okna)
     if wav:
         with open(wav, "rb") as f:
             data = f.read()
         _log("VOLKEY", "bridge read-back", n, "HIT bytes=", len(data), "(stream keyboard)")
         return 200, data, _preview(n)   # the card stays ≥5 s even when the sound starts at once
-    sid = _kb_stream_start(n, wait_new=False)
+    sid = _kb_stream_start(n, wait_new=False, target=target) if target else _kb_stream_start(n, wait_new=False)
     _log("VOLKEY", "bridge read-back", n, "MISS → stream", sid)
     return 202, json.dumps({"stream": sid, "preview": _preview(n)}).encode()
 
@@ -871,6 +872,13 @@ def _press_okno(win_id: str) -> "tuple[int, bytes]":
         _log("OKNA", "selected" if ok else "select FAILED", win_id, "(beside the read)")
     threading.Thread(target=_switch, daemon=True).start()
     _speak._tmux_active_cache.update(t=time.monotonic(), v=t)   # the read resolves this window now
+    # every message since his last prompt not heard from a pick yet, oldest first (Kamil 2026-12-18)
+    turns = _speak._turn_texts(t)
+    k = okna.unheard(t, turns)
+    okna.mark_heard(t, len(turns))
+    if k > 1:
+        _log("OKNA", "read", k, "messages not heard yet in", win_id)
+        return _press_stream("at", "termux", False, False, at=1, target=okna.several_target(t, k))
     return _press_stream("at", "termux", False, False, at=1)
 
 
