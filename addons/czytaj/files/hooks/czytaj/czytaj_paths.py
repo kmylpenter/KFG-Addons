@@ -296,23 +296,60 @@ def window_voice(transcript: str, voices_file: str = "") -> str:
         import fcntl
         with open(path + ".lock", "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            try:
-                with open(path, encoding="utf-8") as f:
-                    m = json.load(f)
-                m = {k: v for k, v in m.items() if isinstance(v, str) and v in WILGA_VOICE_NAMES} \
-                    if isinstance(m, dict) else {}
-            except (OSError, ValueError):
-                m = {}
+            m = _read_window_voices(path)
             v = m.get(proj)
             if not v:
                 v = m[proj] = pick_window_voice(m, chosen[len(WILGA_PREFIX):])
-                tmp = path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(m, f, ensure_ascii=False, indent=1, sort_keys=True)
-                os.replace(tmp, path)
+                _save_window_voices(path, m)
         return WILGA_PREFIX + v
     except Exception:
         return ""
+
+
+def _read_window_voices(path: str) -> "dict[str, str]":
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        return {k: v for k, v in m.items() if isinstance(v, str) and v in WILGA_VOICE_NAMES} \
+            if isinstance(m, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_window_voices(path: str, m: "dict[str, str]") -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(m, f, ensure_ascii=False, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def window_voices(voices_file: str = "") -> "dict[str, str]":
+    """Every window (project) that has a voice → its short voice name ("kuba"); for the
+    keyboard's Czytanie tab."""
+    return _read_window_voices(voices_file or WINDOW_VOICES_FILE)
+
+
+def change_window_voice(proj: str, voice: str, voices_file: str = "") -> bool:
+    """Give an already registered window another voice (short name). Refused (False) when the
+    window is not registered, the voice is not Wilga's or another window already has it."""
+    if voice.startswith(WILGA_PREFIX):
+        voice = voice[len(WILGA_PREFIX):]
+    if voice not in WILGA_VOICE_NAMES:
+        return False
+    path = voices_file or WINDOW_VOICES_FILE
+    try:
+        import fcntl
+        with open(path + ".lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            m = _read_window_voices(path)
+            if proj not in m or any(v == voice and k != proj for k, v in m.items()):
+                return False
+            if m[proj] != voice:
+                m[proj] = voice
+                _save_window_voices(path, m)
+        return True
+    except Exception:
+        return False
 
 
 def wilga_cmd(voice: str = "", once: str = "") -> "list[str]":

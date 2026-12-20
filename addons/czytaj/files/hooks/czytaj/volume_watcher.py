@@ -43,7 +43,7 @@ from _speak import (  # noqa: E402
 from czytaj_paths import (  # noqa: E402  — SSOT for paths (audit 2026-06-15)
     FLAG_DIR, SHIZUKU_FLAG, KEYPAUSE_STATE, PLAYING_MARKER, PREHEAT_MARKER, AUDIO_START_STAMP, AUDIO_GAP_STAMP,
     TERMUX_FLAGS_DIR, WATCHER_LOCK as LOCK_FILE, load_settings, save_settings, PIPER_VOICES, available_voices,
-    RUN_DIR, length_scale_for,
+    RUN_DIR, length_scale_for, window_voices, change_window_voice, is_wilga, WILGA_VOICE_NAMES,
 )
 ADB = os.environ.get("CZYTAJ_ADB", "/data/data/com.termux/files/usr/bin/adb")
 
@@ -965,8 +965,12 @@ def _status() -> dict:
     """What the keyboard's Czytanie tab shows: settings + reading state of the project on top."""
     proj = active_project_dir()
     flag = os.path.join(FLAG_DIR, hashlib.sha1(os.path.realpath(proj).encode()).hexdigest() + ".flag") if proj else ""
-    return {**load_settings(), "voices": _voices(), "project": os.path.basename(proj),
-            "reading": bool(flag) and os.path.isfile(flag), "anyReading": _reading_on()}
+    st = load_settings()
+    return {**st, "voices": _voices(), "project": os.path.basename(proj),
+            "reading": bool(flag) and os.path.isfile(flag), "anyReading": _reading_on(),
+            # a voice per window (2026-12-20): only while a Wilga voice is chosen
+            "windowVoices": window_voices() if is_wilga(st["voice"]) else {},
+            "wilgaVoices": list(WILGA_VOICE_NAMES)}
 
 
 def _toggle_active_project() -> dict:
@@ -1045,6 +1049,9 @@ def _set(q: dict) -> dict:
             changes[k] = q[k] == "1"
     if "voice" in changes and changes["voice"] not in _voices():
         changes.pop("voice")
+    if q.get("window") and q.get("wvoice"):   # the keyboard's "Zmień" next to a window
+        ok = change_window_voice(q["window"], q["wvoice"])
+        _log("VOLKEY", "bridge window voice", q["window"], q["wvoice"], "ok" if ok else "refused")
     after = save_settings(changes)
     if (after["voice"], after["speed"]) != (before["voice"], before["speed"]):
         threading.Thread(target=_restart_synth_daemon, daemon=True).start()

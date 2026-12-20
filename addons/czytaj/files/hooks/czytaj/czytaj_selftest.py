@@ -1883,6 +1883,12 @@ _l34b = _ps34.daemon_path_line("/t/x.raw", "pl_PL-wilga_kuba")
 _ps34.DEFAULT_VOICE = _d34
 check("voices: the daemon line carries another Wilga voice; same / none / piper = the path alone",
       _l34 == ["/t/x.raw\tkuba\n", "/t/x.raw\n", "/t/x.raw\n", "/t/x.raw\n"] and _l34b == "/t/x.raw\n", repr(_l34))
+_c34 = [_cz34.change_window_voice("A", "kuba", _f34), _cz34.change_window_voice("B", "kuba", _f34),
+        _cz34.change_window_voice("Z", "zosia", _f34), _cz34.change_window_voice("A", "gosia", _f34),
+        _cz34.change_window_voice("B", "pl_PL-wilga_tomasz", _f34)]
+check("voices: Zmień gives a registered window a free voice; taken / unknown window / non-Wilga refused, a freed one is free",
+      _c34 == [True, False, False, False, True] and _cz34.window_voices(_f34) == {"A": "kuba", "B": "tomasz"},
+      repr((_c34, _cz34.window_voices(_f34))))
 
 print()
 if FAILS:
