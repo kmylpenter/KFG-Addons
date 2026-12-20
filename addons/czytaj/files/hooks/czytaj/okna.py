@@ -353,6 +353,31 @@ def windows_recent(max_age: float = 60.0) -> "list[dict]":
     return windows()
 
 
+def message(turns: "list[str]", n: int) -> dict:
+    """The whole n-th message back (1 = newest) of a window, for the lock-screen panel's reader
+    (Kamil 2026-12-20: "after listening I want to glance at what was said"). Raw markdown — the
+    phone draws it. n is clamped; no messages → n = 0. No side effects (nothing marked heard)."""
+    if not turns:
+        return {"n": 0, "count": 0, "text": ""}
+    n = max(1, min(int(n), len(turns)))
+    return {"n": n, "count": len(turns), "text": turns[-n]}
+
+
+def message_of(win_id: str, n: int) -> dict:
+    """/text?w=@3&n=2 → that window's n-th message back; w empty = the window on screen.
+    {"ok", "id", "window", "n", "count", "text", "time" (the newest reply's), "writing"}."""
+    from _speak import _resolve_active_transcript, _transcript_for_project, _turn_texts, claude_writing
+    wins = windows_recent()
+    w = next((x for x in wins if x["id"] == win_id), None) if win_id else \
+        next((x for x in wins if x["active"]), None)
+    t = _transcript_for_project(w["path"]) if w else ("" if win_id else _resolve_active_transcript())
+    turns = _turn_texts(t) if t else []
+    out = message(turns, n)
+    out.update(ok=bool(turns), id=w["id"] if w else "", window=w["name"] if w else "",
+               time=last_reply_time(t) if t else "", writing=bool(t) and claude_writing(t))
+    return out
+
+
 def window_info(wins: "list[dict]", busy: "dict[str, bool] | None" = None) -> "dict[str, dict]":
     """The head of each window's newest reply and whether Claude is still writing there: its
     transcript's turn not ended, or its screen showing the spinner ([busy], [windows_busy])."""

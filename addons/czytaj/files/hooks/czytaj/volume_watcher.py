@@ -1084,6 +1084,10 @@ def _serve_bridge() -> None:
                         extra["X-Czytaj-Preview"] = json.dumps(res[2])
                     if st == 202 and body:
                         ctype = "application/json"
+                elif u.path == "/text":   # the lock-screen panel's reader: a whole message, no side effects
+                    import okna
+                    n = int(q["n"]) if q.get("n", "").isdigit() else 1
+                    st, body, ctype = 200, json.dumps(okna.message_of(q.get("w", ""), n)).encode(), "application/json"
                 elif u.path == "/messenger/status":
                     import messenger
                     st, body, ctype = 200, json.dumps(messenger.status()).encode(), "application/json"

@@ -1842,6 +1842,13 @@ check("okna: several messages read as one, oldest first, counted",
       _s32 == "Trzy nowe wiadomości. Pierwsza. Kolejna. Druga. Kolejna. Trzecia."
       and _okna.several_text(["Jedna."]) == "Jedna.", _s32)
 
+# 33. The panel's reader (Kamil 2026-12-20): a whole message by number, clamped, none = n 0 ----------
+_m33 = [_okna.message(["A **raz**.", "B.", "C."], k) for k in (1, 3, 9, 0)]
+check("okna: message n back, whole and raw; clamped to 1..count",
+      [(m["n"], m["text"]) for m in _m33] == [(1, "C."), (3, "A **raz**."), (3, "A **raz**."), (1, "C.")]
+      and all(m["count"] == 3 for m in _m33) and _okna.message([], 2) == {"n": 0, "count": 0, "text": ""},
+      repr(_m33))
+
 print()
 if FAILS:
     print(f"SELFTEST FAILED: {len(FAILS)} check(s) — {', '.join(FAILS)}")
