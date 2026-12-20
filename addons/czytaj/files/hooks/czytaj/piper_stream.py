@@ -202,13 +202,33 @@ def watch_and_kill(proc: subprocess.Popen, fifo: Path | None,
         stop_event.wait(0.15)
 
 
+_window_voice = {"v": None}
+
+
+def set_window_voice(voice: str) -> None:
+    """In-process callers (precache_turn) say which window's voice; "" = the chosen one."""
+    _window_voice["v"] = voice or ""
+
+
+def window_voice() -> str:
+    """This read's voice (2026-12-20, a voice per window): CZYTAJ_VOICE when the caller set it, else
+    the window of CZYTAJ_TID (the transcript's file name, set by _speak); "" = the chosen voice.
+    Looked up once per process."""
+    if _window_voice["v"] is None:
+        v = os.environ.get("CZYTAJ_VOICE", "")
+        if not v:
+            v = cz.window_voice(os.environ.get("CZYTAJ_TID", ""))
+        _window_voice["v"] = v if cz.is_wilga(v) else ""
+    return _window_voice["v"]
+
+
 def synthesize_one_shot(text: str, out_wav: Path) -> bool:
     """Run the bundled `piper` CLI directly. Used only when the server is
     unavailable (fallback path)."""
     env = os.environ.copy()
     raw_path = out_wav.with_suffix(".raw")
     if cz.is_wilga(PIPER_VOICE):   # 2026-12-05: Wilga one-shot (its venv, no piper libs in the path)
-        cmd = cz.wilga_cmd(PIPER_VOICE, once=str(raw_path))
+        cmd = cz.wilga_cmd(window_voice() or PIPER_VOICE, once=str(raw_path))
     else:
         env["LD_LIBRARY_PATH"] = f"{PIPER_LIB}:{env.get('LD_LIBRARY_PATH', '')}"
         env["ESPEAK_DATA_PATH"] = str(PIPER_ESPEAK)
@@ -387,7 +407,7 @@ def _synthesize_warm_one(text: str, out_wav: Path, bg: bool = False) -> bool:
     #                                the WARM path too, else a re-downloaded voice loses the tempo fix
     raw_path = out_wav.with_suffix(".srv.raw")
     try:
-        rate = speak_raw(text, raw_path, bg=bg)
+        rate = speak_raw(text, raw_path, bg=bg, voice=window_voice())
     except Exception:
         rate = None
     try:
@@ -903,7 +923,7 @@ def main() -> int:
                 watcher.start()
                 got_rate = None
                 try:
-                    got_rate = server_speak_raw(text, fifo)
+                    got_rate = server_speak_raw(text, fifo, voice=window_voice())
                 finally:
                     if not got_rate:
                         try:
@@ -929,7 +949,7 @@ def main() -> int:
 
         if pulse and server_speak_raw is not None and ensure_running is not None:
             out = Path(td) / "out.raw"
-            rate = server_speak_raw(text, out)
+            rate = server_speak_raw(text, out, voice=window_voice())
             if rate:
                 unlock_audio_routing()
                 play_blocking(out, raw_rate=rate)

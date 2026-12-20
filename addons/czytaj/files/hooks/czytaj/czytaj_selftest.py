@@ -881,7 +881,7 @@ class _D:
     def poll(self): return None
     def wait(self, timeout=None): return 0
 ps._spawn_daemon = lambda: _D()
-def _fake(d, text, raw):
+def _fake(d, text, raw, voice=""):
     time.sleep(0.8); order.append(text); return True
 ps.synthesize_via_daemon = _fake
 def req(text, bg):
@@ -918,7 +918,7 @@ _sh.rmtree(_h18, ignore_errors=True)
 _sent18 = []
 
 
-def _fake_raw18(text, raw_out, timeout_s=45.0, bg=False):
+def _fake_raw18(text, raw_out, timeout_s=45.0, bg=False, voice=""):
     _sent18.append((len(text), bg))
     Path(raw_out).write_bytes(b"\0\0\0\0" * 10)
     return 22050
@@ -1848,6 +1848,41 @@ check("okna: message n back, whole and raw; clamped to 1..count",
       [(m["n"], m["text"]) for m in _m33] == [(1, "C."), (3, "A **raz**."), (3, "A **raz**."), (1, "C.")]
       and all(m["count"] == 3 for m in _m33) and _okna.message([], 2) == {"n": 0, "count": 0, "text": ""},
       repr(_m33))
+
+# 34. A voice per window (Kamil 2026-12-20): Wilga's own voices, one per project, kept ----------------
+import czytaj_paths as _cz34
+import piper_server as _ps34
+import tempfile as _tf34
+check("voices: project from the transcript's dir; a bare non-transcript name is none",
+      _cz34.project_of("/root/.claude/projects/-root-projekty-UtilityHub/ab.jsonl") == "UtilityHub"
+      and _cz34.project_of("/x/-root/ab.jsonl") == "root" and _cz34.project_of("sztab") == ""
+      and _cz34.project_of("") == "", _cz34.project_of("/x/-root/ab.jsonl"))
+_a34 = {}
+for _p34 in ("A", "B", "C"):
+    _a34[_p34] = _cz34.pick_window_voice(_a34, "tomasz")
+check("voices: the chosen voice first, then free ones; all taken → round again",
+      _a34 == {"A": "tomasz", "B": "marta", "C": "kuba"}
+      and _cz34.pick_window_voice({str(i): v for i, v in enumerate(_cz34.WINDOW_VOICE_ORDER)}, "tomasz") == "tomasz",
+      repr(_a34))
+_f34 = os.path.join(_tf34.mkdtemp(), "v.json")
+_orig34 = _cz34.load_settings
+_cz34.load_settings = lambda: {**_orig34(), "voice": "pl_PL-wilga_tomasz"}
+_v34 = [_cz34.window_voice(t, _f34) for t in ("/p/-root-projekty-A/1.jsonl", "/p/-root-projekty-B/2.jsonl",
+                                               "/p/-root-projekty-A/3.jsonl", "")]
+_cz34.load_settings = lambda: {**_orig34(), "voice": "pl_PL-gosia-medium"}
+_off34 = _cz34.window_voice("/p/-root-projekty-A/1.jsonl", _f34)
+_cz34.load_settings = _orig34
+check("voices: a window keeps its voice (saved), no window = chosen; a piper voice chosen = off",
+      _v34 == ["pl_PL-wilga_tomasz", "pl_PL-wilga_marta", "pl_PL-wilga_tomasz", ""] and _off34 == ""
+      and json.load(open(_f34)) == {"A": "tomasz", "B": "marta"}, repr((_v34, _off34)))
+_d34 = _ps34.DEFAULT_VOICE
+_ps34.DEFAULT_VOICE = "pl_PL-wilga_tomasz"
+_l34 = [_ps34.daemon_path_line("/t/x.raw", v) for v in ("pl_PL-wilga_kuba", "pl_PL-wilga_tomasz", "", "pl_PL-gosia-medium")]
+_ps34.DEFAULT_VOICE = "pl_PL-gosia-medium"
+_l34b = _ps34.daemon_path_line("/t/x.raw", "pl_PL-wilga_kuba")
+_ps34.DEFAULT_VOICE = _d34
+check("voices: the daemon line carries another Wilga voice; same / none / piper = the path alone",
+      _l34 == ["/t/x.raw\tkuba\n", "/t/x.raw\n", "/t/x.raw\n", "/t/x.raw\n"] and _l34b == "/t/x.raw\n", repr(_l34))
 
 print()
 if FAILS:

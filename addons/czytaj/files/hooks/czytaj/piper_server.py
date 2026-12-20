@@ -235,11 +235,19 @@ def _spawn_daemon() -> subprocess.Popen | None:
     return d
 
 
-def synthesize_via_daemon(daemon: subprocess.Popen, text: str, raw_path: Path) -> bool:
+def daemon_path_line(raw_path, voice: str = "") -> str:
+    """The daemon's first request line: the path, and for the Wilga daemon a window's voice
+    ("PATH\tkuba", 2026-12-20). Another engine's daemon, or a voice not Wilga's: the path alone."""
+    if voice and cz.is_wilga(DEFAULT_VOICE) and cz.is_wilga(voice) and voice != DEFAULT_VOICE:
+        return f"{raw_path}\t{voice[len(cz.WILGA_PREFIX):]}\n"
+    return f"{raw_path}\n"
+
+
+def synthesize_via_daemon(daemon: subprocess.Popen, text: str, raw_path: Path, voice: str = "") -> bool:
     if daemon.poll() is not None:
         return False
     try:
-        daemon.stdin.write(f"{raw_path}\n".encode("utf-8"))
+        daemon.stdin.write(daemon_path_line(raw_path, voice).encode("utf-8"))
         daemon.stdin.write(text.replace("\n", " ").encode("utf-8") + b"\n")
         daemon.stdin.flush()
     except (BrokenPipeError, OSError):
@@ -505,7 +513,7 @@ def run_server() -> None:
                     if d is None:
                         conn.sendall(b'{"ok":false,"error":"daemon-spawn"}\n')
                         return
-                    ok = synthesize_via_daemon(d, text, Path(wav_out))
+                    ok = synthesize_via_daemon(d, text, Path(wav_out), str(req.get("voice") or ""))
                 finally:
                     gate.leave(bg)
                 if not ok:
@@ -562,7 +570,7 @@ def run_server() -> None:
         shutdown()
 
 
-def speak_raw(text: str, raw_out: Path, timeout_s: float = 45.0, bg: bool = False) -> int | None:  # 2026-06-15: was 12; must exceed DAEMON_READ_TIMEOUT_S so the server kills+responds first
+def speak_raw(text: str, raw_out: Path, timeout_s: float = 45.0, bg: bool = False, voice: str = "") -> int | None:  # 2026-06-15: was 12; must exceed DAEMON_READ_TIMEOUT_S so the server kills+responds first
     """Synthesize text into raw float32 PCM at raw_out via the daemon.
     bg=True: background work (precache) that yields to live reads (_SynthGate).
     Returns the sample rate on success, None on failure."""
@@ -577,6 +585,8 @@ def speak_raw(text: str, raw_out: Path, timeout_s: float = 45.0, bg: bool = Fals
             return None
         try:
             msg = {"text": text, "wav_out": str(raw_out)}
+            if voice:   # a window's own Wilga voice (2026-12-20)
+                msg["voice"] = voice
             if bg:
                 msg["bg"] = True
             req = json.dumps(msg).encode("utf-8")

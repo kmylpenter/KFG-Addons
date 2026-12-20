@@ -5,7 +5,8 @@ Runs under the Wilga venv's python (czytaj_paths.WILGA_PYTHON), never the system
 has onnxruntime + wilga. czytaj picks it instead of piper-daemon when the voice is pl_PL-wilga_<name>.
 
 Daemon (piper_server._spawn_daemon):  wilga_daemon.py --voice marta --speed 1.6667 --model-dir DIR
-    prints READY, then per request reads two lines — the output path, the text — writes raw float32
+    prints READY, then per request reads two lines — the output path (optionally "PATH\tVOICE": that
+    request in another of the model's voices, 2026-12-20: a voice per window), the text — writes raw float32
     little-endian mono PCM at 24 kHz to the path and answers OK (or ERR). EOF on stdin = exit.
 One shot (piper_stream.synthesize_one_shot, the cold fallback):  ... --once OUT_PATH  < text
 
@@ -66,9 +67,10 @@ def main() -> int:
         text = stdin.readline()
         if not path or not text:
             return 0
-        path = path.decode("utf-8", "replace").strip()
+        path, _, voice = path.decode("utf-8", "replace").strip().partition("\t")
+        voice = voice.strip() if voice.strip() in tts.voices else a.voice
         try:
-            _write(path, _synth(wilga, tts, text.decode("utf-8", "replace").strip(), a.voice, a.speed))
+            _write(path, _synth(wilga, tts, text.decode("utf-8", "replace").strip(), voice, a.speed))
             out.write("OK\n")
         except Exception as e:  # noqa: BLE001 — one bad request answers ERR, the daemon stays warm
             print(f"wilga_daemon: {e!r}", file=sys.stderr)

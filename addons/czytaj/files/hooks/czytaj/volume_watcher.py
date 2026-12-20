@@ -660,6 +660,9 @@ def _kb_stream_run(sid: int, d: str, n: int, wait_new: bool, target=None) -> Non
         if save:
             os.makedirs(os.path.dirname(save), exist_ok=True)
             env["CZYTAJ_SAVE_WAV"] = save
+            # the window's own voice (2026-12-20): its cache dir is named after its transcript
+            from czytaj_paths import window_voice
+            env["CZYTAJ_VOICE"] = window_voice(os.path.basename(os.path.dirname(save)))
         proc = subprocess.Popen([sys.executable or "python3", os.path.join(_HOOK_DIR, "piper_stream.py"),
                                  "--synth-chunks", d], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, env=env, start_new_session=True)

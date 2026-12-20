@@ -21,7 +21,7 @@ from czytaj_paths import (  # noqa: E402  — SSOT for paths/config/key (audit 2
     SCREEN_CACHE, ACTIVE_SESSION_FILE, SPOKEN_LEDGER, LAST_FOLDER_FILE,
     MIC_CACHE, MEDIA_CACHE, VOL_CACHE, PIPER_BIN, VOICE_TYPER_FLAG, VOICE_TYPER_STALE_S,
     TERMUX_HOME, TERMUX_PREFIX, TERMUX_FLAGS_DIR, READBACK_CACHE_DIRS, first_writable_dir,
-    AUDIO_CLIENT_PATS, load_settings, length_scale_for,
+    AUDIO_CLIENT_PATS, load_settings, length_scale_for, window_voice,
     project_dir as _project_dir, project_flag as _project_flag,
 )
 # FLAG_DIR holds per-project flags: <sha1(realpath)>.flag (F15: legacy global flag removed).
@@ -1180,6 +1180,7 @@ def _speak_inner(transcript_path: str, kill_previous: bool, caller: str = "?", c
     child_env = dict(os.environ)
     child_env["CZYTAJ_TID"] = os.path.basename(transcript_path or "") or "pane"
     child_env["CZYTAJ_PRIORITY"] = "active" if kill_previous else "background"
+    child_env["CZYTAJ_VOICE"] = window_voice(transcript_path)   # this window's own voice (2026-12-20)
     # Populate the read-back cache with THIS auto-read's wav: piper_stream copies the
     # synthesized wav to CZYTAJ_SAVE_WAV (below) so a later VolumeUp on the just-spoken
     # message is an INSTANT cache HIT instead of a ~3-6s re-synth. Key it by the SAME raw
@@ -1723,6 +1724,7 @@ def precache_turn(transcript_path: str, n: int = 1) -> None:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import piper_stream
         from pathlib import Path
+        piper_stream.set_window_voice(window_voice(transcript_path))   # the window's own voice
     except Exception as e:
         _log("PRECACHE", "setup-fail", repr(e))
         return

@@ -242,6 +242,79 @@ def available_voices() -> "list[str]":
     return piper + ([WILGA_PREFIX + n for n in WILGA_VOICE_NAMES] if wilga_installed() else [])
 
 
+# ── A voice per window (Kamil 2026-12-20: "each open window can have a different voice") ─────
+# Wilga's one model speaks all seven voices, picked per request — so a window's voice costs no
+# memory and no restart. Each project (Claude Code's ~/.claude/projects/<dir>) gets a free Wilga
+# voice the first time it is read and keeps it (WINDOW_VOICES_FILE: {"UtilityHub": "kuba", …},
+# edit it to choose). Only while the chosen voice is a Wilga one; Sztab / Messenger / Trener and
+# anything without a window keep the chosen voice. The read-back cache is per session, so a
+# window's cached wavs are already its own voice.
+WINDOW_VOICES_FILE = _claude("czytaj-window-voices.json")
+WINDOW_VOICE_ORDER = ("tomasz", "marta", "kuba", "zosia", "jerzy", "dorota", "nela")
+PROJECTS_DIR = _claude("projects")
+
+
+def project_of(transcript: str) -> str:
+    """~/.claude/projects/-root-projekty-UtilityHub/<id>.jsonl → "UtilityHub"; a bare session file
+    name ("<id>.jsonl", czytaj's CZYTAJ_TID) is looked up there; unknown → ""."""
+    if not transcript:
+        return ""
+    if os.sep not in transcript:
+        if not transcript.endswith(".jsonl"):
+            return ""
+        import glob
+        hits = glob.glob(os.path.join(PROJECTS_DIR, "*", transcript))
+        if not hits:
+            return ""
+        transcript = hits[0]
+    d = os.path.basename(os.path.dirname(transcript))
+    if not d:
+        return ""
+    return d.rsplit("-projekty-", 1)[-1] if "-projekty-" in d else d.strip("-") or d
+
+
+def pick_window_voice(assigned: "dict[str, str]", base: str) -> str:
+    """The next voice for a new window: the chosen one first, then the others in
+    [WINDOW_VOICE_ORDER] not taken yet; all taken → round again."""
+    order = [base] + [v for v in WINDOW_VOICE_ORDER if v != base]
+    used = set(assigned.values())
+    free = [v for v in order if v not in used]
+    return free[0] if free else order[len(assigned) % len(order)]
+
+
+def window_voice(transcript: str, voices_file: str = "") -> str:
+    """The full voice name ("pl_PL-wilga_kuba") a window's messages are read in, "" = the chosen
+    voice (not a Wilga voice chosen, no window, any error). Assigns and saves a new window's."""
+    try:
+        chosen = load_settings()["voice"]
+        if not is_wilga(chosen):
+            return ""
+        proj = project_of(transcript)
+        if not proj:
+            return ""
+        path = voices_file or WINDOW_VOICES_FILE
+        import fcntl
+        with open(path + ".lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    m = json.load(f)
+                m = {k: v for k, v in m.items() if isinstance(v, str) and v in WILGA_VOICE_NAMES} \
+                    if isinstance(m, dict) else {}
+            except (OSError, ValueError):
+                m = {}
+            v = m.get(proj)
+            if not v:
+                v = m[proj] = pick_window_voice(m, chosen[len(WILGA_PREFIX):])
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(m, f, ensure_ascii=False, indent=1, sort_keys=True)
+                os.replace(tmp, path)
+        return WILGA_PREFIX + v
+    except Exception:
+        return ""
+
+
 def wilga_cmd(voice: str = "", once: str = "") -> "list[str]":
     """wilga_daemon.py for `voice` at the current tempo (PIPER_LENGTH_SCALE = 1/speed, so an env
     override reaches Wilga too); `once` = one-shot output path instead of the daemon loop."""
